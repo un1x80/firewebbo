@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo with context %}
+{% block titolo %}Backup{% endblock %}
+{% block contenuto %}
+<div class="griglia"><section class="pannello largo6"><header><h2>Backup</h2></header><form class="dentro" method="post" action="{{ url_for('backup_scarica') }}">{{ csrf_campo() }}
+  <p>Scarica tutta la configurazione di Firewallo: regole, NAT, blocchi, interfacce. Contiene i tuoi indirizzi: conservala in un posto sicuro.</p><div><button data-attesa="">Scarica il backup</button></div></form></section>
+<section class="pannello largo6"><header><h2>Ripristino</h2></header><form class="dentro" method="post" enctype="multipart/form-data" action="{{ url_for('backup_ripristina') }}">{{ csrf_campo() }}
+  <p>Sostituisce i file di oggi con quelli del backup. Una copia di oggi resta sul firewall. Le regole attive cambiano solo con Applica.</p>
+  <label>File firewallo-conf-….tar.gz<input type="file" name="backup" accept=".tar.gz,.tgz" required></label><div><button class="pericolo">Ripristina</button></div></form></section></div>
+{% endblock %}

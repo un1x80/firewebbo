@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo, quale, campo, protocollo, scegli_zona with context %}
+{% block titolo %}{{ 'Modifica regola' if cambio else 'Aggiungi regola' }}{% endblock %}
+{% block contenuto %}
+{% set altro = url_for('regola_modifica', zona=da ~ '2' ~ a, n=cambio.n, come='' if libera else 'testo') if cambio else url_for('regola_nuova', da=da, a=a, come='' if libera else 'testo') %}
+{% set fissa = 'disabled title="Per cambiare zona elimina la regola e creane una nuova"' if cambio else '' %}
+<div class="barra"><h2>{{ 'Modifica regola' if cambio else 'Nuova regola' }}</h2>{% if not cambio or semplice %}<a class="destra" href="{{ altro }}">{{ 'Usa il modulo' if libera else 'Scrivi in nftables' }}</a>{% endif %}</div>
+<form method="post" action="{{ url_for('regola_libera' if libera else 'aggiungi', zona=da ~ '2' ~ a) if cambio else url_for('regola_libera' if libera else 'aggiungi') }}">{{ csrf_campo() }}{{ quale(cambio) }}
+<div class="griglia">
+{% if libera %}
+  <section class="pannello largo12"><header><h2>Regola nftables</h2></header><div class="dentro">
+    <div class="coppia">{{ scegli_zona('Zona di origine', 'zona_da', da, altro=fissa|safe) }}{{ scegli_zona('Zona di destinazione', 'zona_a', a, altro=fissa|safe) }}</div>
+    <label>Testo della regola<input class="mono" name="testo" required maxlength="1000" value="{{ modulo.testo }}" placeholder='meta l4proto icmp limit rate 5/second counter accept comment "ping"'></label>
+    <p class="nota">Senza "add rule" e senza catena. La controlla nft prima di scriverla.</p></div></section>
+{% else %}
+  <section class="pannello largo12"><header><h2>Generale</h2></header><div class="dentro"><div class="coppia">{{ campo('Nome', 'nome', modulo.nome, 'gestionale', 'maxlength=60 autofocus') }}
+    <fieldset class="scelte"><legend>Azione</legend>{% for k, v in AZIONI.items() %}<label class="spunta"><input type="radio" name="azione" value="{{ k }}"{% if k == (modulo.azione or 'accept') %} checked{% endif %}>{{ v }}</label>{% endfor %}</fieldset></div>
+    <label class="spunta"><input type="checkbox" name="log" value="1"{% if modulo.log %} checked{% endif %}>Scrivi nei log il traffico di questa regola</label></div></section>
+  <section class="pannello largo4"><header><h2>Origine</h2></header><div class="dentro">{{ scegli_zona('Zona', 'zona_da', da, altro=fissa|safe) }}{{ campo('Indirizzo o rete', 'da', modulo.da, 'Qualsiasi') }}</div></section>
+  <section class="pannello largo4"><header><h2>Destinazione</h2></header><div class="dentro">{{ scegli_zona('Zona', 'zona_a', a, altro=fissa|safe) }}{{ campo('Indirizzo o rete', 'a', modulo.a, 'Qualsiasi') }}</div></section>
+  <section class="pannello largo4"><header><h2>Servizio</h2></header><div class="dentro"><div class="coppia">{{ protocollo(modulo.proto) }}{{ campo('Porta', 'porta', '' if modulo.porta == 'any' else modulo.porta, 'Tutte, 443 o 8000-8010') }}</div>{{ campo('Porta di partenza', 'sorgente', modulo.sorgente, 'Qualsiasi') }}</div></section>
+{% endif %}
+</div>
+<div class="fondo"><button>Salva</button><a class="bottone secondario" href="{{ url_for('regole_inizio') }}">Annulla</a><span class="nota">{% if not libera %}Senza indirizzi la regola vale per IPv4 e IPv6. {% endif %}Diventa attiva con Applica.</span></div></form>
+{% endblock %}

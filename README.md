@@ -1,0 +1,45 @@
+# Firewebbo – Firewallo UI
+
+Interfaccia web per [Firewallo](https://github.com/un1x80/firewallo), da tenere **fuori** dal firewall.
+Si collega in SSH ed esegue `firewallo-ctl`: serve Firewallo 27.1 o successivo.
+
+## Provarla senza un firewall
+
+    ./demo/avvia.sh
+
+Fa partire un Firewallo vero in una rete isolata di questo PC (serve la cartella `../firewallo-27`).
+Utente `demo`, password `demo-firewebbo`.
+
+## Usarla
+
+    ./avvia.sh utente     # crea il primo utente
+    ./avvia.sh            # http://127.0.0.1:8090
+
+Poi in **Firewall collegati** aggiungi il firewall, e metti la riga che vedi in `/root/.ssh/authorized_keys` del firewall.
+La chiave lancia solo `firewallo-ctl`, ma da lì si cambiano file che il firewall esegue da root: **chi entra in Firewebbo,
+o copia la cartella `dati/`, comanda il firewall**. Se la modifica dei file e il ripristino dei backup non ti servono,
+in quella riga scrivi `FIREWALLO_CTL_EDIT=no xargs` al posto di `xargs`: il resto continua a funzionare.
+
+Si fa tutto quello che c'è nel menù di Firewallo: regole, porte, NAT, DPI, interfacce, file di configurazione, log, backup,
+avvio e arresto. File e backup fino a 64 KB.
+
+Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https (nginx, Caddy) e avviala con
+`FIREWEBBO_HTTPS=1`: senza https le password passano in chiaro.
+
+## Com'è fatta
+
+| File | Cosa fa |
+|---|---|
+| `firewebbo/__init__.py` | pagine, accesso, operazioni |
+| `firewebbo/firewall.py` | collegamento SSH |
+| `firewebbo/regole.py` | traduce le regole nft in campi da mostrare |
+| `firewebbo/db.py` | SQLite: utenti, firewall collegati, registro |
+| `dati/` | database, chiave SSH e segreti: **non va pubblicata** e va nei backup |
+
+Le regole non si copiano nel database: si leggono ogni volta dal firewall, così il menù di Firewallo e la web
+vedono le stesse cose. Ogni comando apre una connessione SSH nuova: se le regole in prova chiudono fuori Firewebbo,
+la conferma non può arrivare e dopo 60 secondi tornano quelle di prima.
+
+## Prove
+
+    .venv/bin/python -m unittest tests/test_firewebbo.py

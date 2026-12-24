@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block titolo %}Regole caricate{% endblock %}
+{% block contenuto %}
+{% if d.ruleset %}<div class="griglia"><section class="pannello largo12"><header><h2>Regole caricate in nftables, con i contatori</h2></header><pre>{{ d.ruleset.text or 'Nessuna regola caricata.' }}</pre></section>
+<section class="pannello largo12"><header><h2>Ultimo avvio</h2></header><pre>{{ d.avvio.text if d.avvio and d.avvio.text else 'Nessun avvio registrato.' }}</pre></section></div>
+{% else %}<section class="pannello"><p class="vuoto">Tornano visibili quando il firewall risponde.</p></section>{% endif %}
+{% endblock %}

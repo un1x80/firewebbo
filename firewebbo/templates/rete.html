@@ -1,0 +1,19 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo, campo with context %}
+{% block titolo %}Interfacce e zone{% endblock %}
+{% set ZC = {'LANIF': 'lan', 'WANIF': 'wan', 'DMZIF': 'dmz', 'VPNIF': 'vpns'} %}
+{% block contenuto %}
+{% if d.conf %}{% set c = d.conf.conf %}
+<form method="post">{{ csrf_campo() }}<div class="griglia">
+<section class="pannello largo12"><header><h2>Interfacce</h2><a href="{{ url_for('file', nome='interfaces') }}">Cambia gli indirizzi</a></header>
+  <div class="scorri"><table><thead><tr><th>Nome</th><th>Zona</th><th>Indirizzi</th><th>Stato</th></tr></thead><tbody>
+  {% for i in schede %}<tr><td class="mono">{{ i.name }}</td><td><select name="zona_{{ i.name }}" aria-label="Zona di {{ i.name }}">{% for k, z in ZC.items() %}<option value="{{ k }}"{% if i.zona == k %} selected{% endif %}>{{ NOMI[z] }}</option>{% endfor %}<option value=""{% if not i.zona %} selected{% endif %}>Nessuna</option></select></td>
+    <td class="mono taglia">{{ i.addresses|join(' ') or '—' }}</td><td>{% if not i.presente %}<span class="spia medio">Assente</span>{% elif i.state == 'DOWN' %}<span class="spia male">Spenta</span>{% else %}<span class="spia bene">Collegata</span>{% endif %}</td></tr>{% endfor %}
+  <tr><td><input class="mono" name="nuova" maxlength="15" placeholder="ppp0" aria-label="Interfaccia che ora non c'è"></td><td><select name="zona_nuova" aria-label="Zona della nuova">{% for k, z in ZC.items() %}<option value="{{ k }}">{{ NOMI[z] }}</option>{% endfor %}</select></td><td colspan="2" class="nota">Aggiungi un'interfaccia che ora non c'è, come ppp0 o wg0</td></tr></tbody></table></div></section>
+<section class="pannello largo6"><header><h2>Reti</h2></header><div class="dentro">{{ campo('Reti LAN, escono con NAT', 'LANRANGE', c.LANRANGE, '10.0.0.0/24') }}{{ campo('Reti DMZ, senza NAT', 'DMZRANGE', c.DMZRANGE, '10.40.40.0/24') }}
+  <label>IPv6<select name="IPV6"><option value="yes">Filtrato con le stesse regole</option><option value="no"{% if c.IPV6 == 'no' %} selected{% endif %}>Tutto bloccato</option></select></label></div></section>
+<section class="pannello largo6"><header><h2>DNS e messaggi</h2></header><div class="dentro coppia">{% for n in range(1, 5) %}{{ campo('DNS ' ~ n, 'DNS' ~ n, c['DNS' ~ n], 'Nessuno') }}{% endfor %}
+  <label>Lingua dei messaggi<select name="LANG"><option value="it">Italiano</option><option value="en"{% if c.LANG == 'en' %} selected{% endif %}>Inglese</option></select></label><label>Debug<select name="DEBUG"><option value="no">No</option><option value="yes"{% if c.DEBUG == 'yes' %} selected{% endif %}>Sì</option></select></label></div></section></div>
+<div class="fondo"><button>Salva</button></div></form>
+{% else %}<section class="pannello"><p class="vuoto">Torna visibile quando il firewall risponde.</p></section>{% endif %}
+{% endblock %}

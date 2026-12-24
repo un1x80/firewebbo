@@ -1,0 +1,400 @@
+"""Prove di Firewebbo contro un Firewallo 27 vero in una rete isolata (demo/prepara.sh)."""
+import html
+import io
+import os
+import re
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import firewebbo
+from firewebbo import db, regole
+from firewebbo.firewall import HOST
+from werkzeug.security import generate_password_hash
+
+RADICE = Path(__file__).resolve().parent.parent
+PASSWORD = "una-password-lunga"
+
+
+class Lettura(unittest.TestCase):
+    def leggi(self, testo):
+        return regole.leggi({"n": 1, "type": "rule", "text": testo})
+
+    def test_vecchio_add_rule(self):
+        r = self.leggi('ip saddr 10.0.0.0/24 ip daddr 0.0.0.0/0 tcp sport 1-65535 tcp dport 9090 log prefix "lan2wan: prova  " counter accept')
+        self.assertEqual((r["nome"], r["da"], r["a"], r["proto"], r["porta"], r["sorgente"], r["azione"], r["log"], r["altro"]),
+                         ("prova", "10.0.0.0/24", "", "TCP", "9090", "", "accept", True, ""))
+
+    def test_parti_sconosciute_restano_visibili(self):
+        self.assertEqual(self.leggi("ct state new meta l4proto { tcp, udp } counter jump dpi")["altro"],
+                         "ct state new meta l4proto { tcp, udp } jump dpi")
+        r = self.leggi("ip6 saddr fd00::/8 tcp dport { 80, 443 } counter reject")
+        self.assertEqual((r["da"], r["porta"], r["azione"], r["altro"]), ("fd00::/8", "{ 80, 443 }", "reject", ""))
+
+    def test_scartati(self):
+        riga = "2026-12-24T10:00:00 fw kernel: INPUT_DROP : IN=ens19 OUT= SRC={} DST=ff02::1 PROTO=UDP SPT=1 DPT=5678"
+        s = regole.scartati("\n".join([riga.format("fe80:0000:0000:0000:0a55:31ff:fe26:7765")] * 2 + [riga.format("10.0.0.9")]))
+        self.assertEqual([(x["breve"], x["n"], x["porte"]) for x in s], [("fe80::a55:31ff:fe26:7765", 2, "5678"), ("10.0.0.9", 1, "5678")])
+
+    def test_host(self):
+        for no in ("-oProxyCommand=x", "a b", "a;b", "", "a@b"):
+            self.assertIsNone(HOST.fullmatch(no), no)
+
+
+class Pagine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.d = Path(cls.tmp.name)
+        subprocess.run(["bash", "-c", f'. demo/prepara.sh "{cls.d}"'], cwd=RADICE, check=True)
+        os.environ["PATH"] = f"{cls.d}/bin:{os.environ['PATH']}"
+        os.environ["FIREWEBBO_DATI"] = str(cls.d / "dati")
+        firewebbo.SECONDI_PROVA = 10
+        cls.app = firewebbo.crea_app()
+        with cls.app.app_context():
+            db.scrivi("INSERT INTO utenti (nome, password) VALUES ('ada', ?)", generate_password_hash(PASSWORD))
+            db.scrivi("INSERT INTO firewall (nome, host) VALUES ('Prova', 'demo.locale')")
+
+    @classmethod
+    def tearDownClass(cls):
+        os.kill(int((cls.d / "rete.pid").read_text()), 15)
+        cls.tmp.cleanup()
+
+    def setUp(self):
+        self.c = self.app.test_client()
+        with self.app.app_context():
+            db.scrivi("DELETE FROM accessi_falliti")
+        self.entra()
+
+    def gettone(self):
+        with self.c.session_transaction() as s:
+            return s.get("csrf", "")
+
+    def entra(self, password=PASSWORD):
+        self.c.get("/entra")
+        return self.manda("/entra", nome="ada", password=password)
+
+    def manda(self, dove, **campi):
+        return self.c.post(dove, data={"csrf": self.gettone(), **campi}, follow_redirects=True)
+
+    def pagina(self, dove):
+        r = self.c.get(dove, follow_redirects=True)
+        self.assertEqual(r.status_code, 200)
+        return r.get_data(as_text=True)
+
+    def file(self, zona):
+        return (self.d / "etc/firewallo/filter" / zona).read_text()
+
+    def attive(self):
+        return subprocess.run(["nsenter", "-t", (self.d / "rete.pid").read_text().strip(), "-U", "-n", "--preserve-credentials",
+                               "/usr/sbin/nft", "list", "ruleset"], capture_output=True, text=True).stdout
+
+    def test_senza_accesso_non_si_vede_e_non_si_cambia_niente(self):
+        altro = self.app.test_client()
+        for dove in ("/", "/regole/lan2wan", "/registro", "/firewall", "/account"):
+            self.assertEqual(altro.get(dove).headers["Location"], "/entra")
+        self.assertEqual(altro.post("/applica").status_code, 400)
+        prima = self.file("lan2wan")
+        self.assertEqual(self.c.post("/regole/lan2wan/aggiungi", data={"proto": "tcp", "porta": "1"}).status_code, 400)
+        self.assertEqual(self.file("lan2wan"), prima)
+
+    def test_troppi_tentativi(self):
+        self.manda("/esci")
+        for _ in range(5):
+            self.assertIn("sbagliati", self.entra("no").get_data(as_text=True))
+        self.assertEqual(self.entra().status_code, 429)
+
+    def test_cambio_password_chiude_le_altre_sessioni(self):
+        altro = self.app.test_client()
+        altro.get("/entra")
+        with altro.session_transaction() as s:
+            gettone = s["csrf"]
+        altro.post("/entra", data={"csrf": gettone, "nome": "ada", "password": PASSWORD})
+        self.assertEqual(altro.get("/account").status_code, 200)
+        self.assertIn("Password cambiata", self.manda("/account", vecchia=PASSWORD, nuova="x" * 12, ripeti="x" * 12).get_data(as_text=True))
+        self.assertEqual(self.c.get("/account").status_code, 200)
+        self.assertEqual(altro.get("/account").status_code, 302)
+        self.manda("/account", vecchia="x" * 12, nuova=PASSWORD, ripeti=PASSWORD)
+
+    def test_pagine(self):
+        p = self.pagina("/")
+        self.assertIn("Attivo", p)
+        self.assertIn("Traffico scartato", p)
+        self.assertIn("203.0.113.10", p)
+        p = self.pagina("/regole/lan2wan")
+        for t in ("gestionale", "10.0.0.0/24", "tv ospiti", "443, "):
+            self.assertIn(t, p)
+        self.assertIn("sito_web", self.pagina("/regole/wan2dmz"))
+        self.assertIn('restrict,command=&#34;', self.pagina("/firewall"))
+        for no in ("/regole/dpi", "/regole/dpi/1", "/regole/nuova?da=x", "/regole/x/porte", "/nat/nuova/x"):
+            self.assertEqual(self.c.get(no).status_code, 404, no)
+        self.assertIn("non c&#39;è più", self.pagina("/regole/lan2wan/99"))
+
+    def test_tabella_regole(self):
+        p = self.pagina("/regole")
+        riga = re.search(r'(?s)<tr [^>]*id="r-wan2dmz-1".*?</tr>', p)[0]
+        for t in ('data-da="wan"', 'data-a="dmz"', "sito_web", "Accetta"):
+            self.assertIn(t, riga)
+        # Una regola nuova sceglie le zone nel modulo
+        self.manda("/regole/aggiungi", zona_da="vpns", zona_a="dmz", proto="tcp", porta="5432", nome="database", azione="accept")
+        self.assertIn("dport 5432", self.file("vpns2dmz"))
+        self.assertIn('id="r-vpns2dmz-1"', self.pagina("/regole"))
+        p = self.manda("/regole/aggiungi", zona_da="vpns", zona_a="dmz", proto="tcp", porta="x", nome="sbagliata").get_data(as_text=True)
+        self.assertIn('value="sbagliata"', p)
+        self.assertRegex(p, r'<option value="vpns" selected>')
+
+    def test_giro_completo(self):
+        p = self.manda("/regole/dmz2wan/aggiungi", proto="tcp", porta="8443", da="10.40.40.0/24", nome="l aggiornamento", azione="accept").get_data(as_text=True)
+        self.assertIn("Non è ancora attiva", p)
+        self.assertIn("8443", self.file("dmz2wan"))
+        self.assertNotIn("dport 8443", self.attive())
+        self.assertIn("Regole in prova", self.manda("/applica", torna="regole/dmz2wan").get_data(as_text=True))
+        self.assertIn("dport 8443", self.attive())
+        p = self.manda("/conferma", torna="regole/dmz2wan").get_data(as_text=True)
+        self.assertIn("restano anche al riavvio", p)
+        self.assertNotIn("Modifiche scritte ma non attive", p)
+        self.assertIn("8443", (self.d / "var/lib/firewallo/rules.nft").read_text())
+        n, testo = re.search(r'name="n" value="(\d+)"><input type="hidden" name="prima" value="([^"]*8443[^"]*)"', p).groups()
+        testo = testo.replace("&#34;", '"')
+        self.assertIn("non ho toccato niente", self.manda("/regole/dmz2wan/togli", n=n, prima="un'altra").get_data(as_text=True))
+        self.assertIn("8443", self.file("dmz2wan"))
+        self.manda("/regole/dmz2wan/togli", n=n, prima=testo)
+        self.assertNotIn("8443", self.file("dmz2wan"))
+        self.manda("/applica")
+        self.manda("/conferma")
+        self.assertNotIn("dport 8443", self.attive())
+        self.assertIn("Regola tolta", self.pagina("/registro"))
+
+    def test_senza_conferma_e_firewall_che_non_risponde(self):
+        self.manda("/regole/lan2dmz/aggiungi", proto="udp", porta="7777")
+        self.manda("/applica")
+        (self.d / "spento").touch()
+        try:
+            self.assertIn("quelle di prima tornano da sole", self.pagina("/"))
+        finally:
+            (self.d / "spento").unlink()
+        time.sleep(11)
+        self.assertNotIn("dport 7777", self.attive())
+        self.assertIn("Modifiche scritte ma non attive", self.pagina("/"))
+
+    def test_errori_del_firewall(self):
+        p = self.manda("/regole/fw2dmz/aggiungi", proto="tcp", porta="99999", nome="resta scritto").get_data(as_text=True)
+        self.assertIn("wrong port", p)
+        self.assertIn('value="resta scritto"', p)
+        for cattivo in ("$(touch PRESO)", "`touch PRESO`", "x'; touch PRESO; '", 'x"; touch PRESO; "', "a\nstatus"):
+            self.manda("/regole/fw2dmz/aggiungi", proto="tcp", porta="80", nome=cattivo)
+            self.manda("/regole/fw2dmz/aggiungi", proto="tcp", porta="80", da=cattivo)
+        self.assertNotIn("add rule", self.file("fw2dmz"))
+        self.assertEqual([p for p in (RADICE, self.d) if list(p.rglob("PRESO"))], [])
+
+    def applica(self):
+        self.assertIn("Regole in prova", self.manda("/applica").get_data(as_text=True))
+        self.manda("/conferma")
+        return self.attive()
+
+    def test_porte_e_regola_particolare(self):
+        def prima():
+            return re.search(r'name="prima" value="([^"]*)"', self.pagina("/regole/vpns2fw/porte"))[1]
+        vecchia = prima()
+        self.manda("/regole/vpns2fw/porte", prima=vecchia, tcp="9443, 8000-8010", udp="53")
+        self.assertRegex(self.file("vpns2fw"), r'TCPPORT="9443 8000[:-]8010"')
+        self.assertIn("8000", self.pagina("/regole"))
+        self.assertIn("Intanto le porte sono cambiate", self.manda("/regole/vpns2fw/porte", prima=vecchia, tcp="1", udp="").get_data(as_text=True))
+        self.assertIn("wrong port", self.manda("/regole/vpns2fw/porte", prima=prima(), tcp="9443 8000-8010 boh", udp="53").get_data(as_text=True))
+        self.manda("/regole/vpns2fw/porte", prima=prima(), tcp="8000-8010", udp="")
+        self.assertRegex(self.file("vpns2fw"), r'TCPPORT="8000[:-]8010"')
+        self.assertRegex(self.file("vpns2fw"), r'UDPPORT=""')
+        p = self.manda("/regole/vpns2wan/libera", testo='meta l4proto icmp counter accept comment "ping vpn"').get_data(as_text=True)
+        self.assertIn("ping vpn", p)
+        p = self.manda("/regole/vpns2wan/libera", testo="questa non va").get_data(as_text=True)
+        self.assertIn("nft refuses the rule", p)
+        self.assertIn('value="questa non va"', p)
+        self.assertIn("ping vpn", self.applica())
+
+    def test_nat(self):
+        p = self.manda("/nat/pubblica", interfaccia="ens19", proto="tcp", porta="8080", verso="10.40.40.20", porta_interna="80",
+                       nome="intranet", apri="wan2dmz").get_data(as_text=True)
+        for t in ("intranet", "10.40.40.20:80", "Aperta anche in wan2dmz"):
+            self.assertIn(t, p)
+        self.manda("/nat/uscita", interfaccia="ens19", da="10.40.40.0/24", nuovo="198.51.100.2", nome="uscita dmz")
+        a = self.applica()
+        self.assertRegex(a, r'iifname "ens19" tcp dport 8080 .*dnat to 10.40.40.20:80')
+        self.assertRegex(a, r"ip daddr 10.40.40.20 tcp dport 80 .*intranet")
+        self.assertIn("snat to 198.51.100.2", a)
+        p = self.pagina("/nat")
+        n, testo = re.search(r'name="n" value="(\d+)"><input type="hidden" name="prima" value="([^"]*8080[^"]*)"', p).groups()
+        self.manda("/nat/togli", n=n, prima=testo.replace("&#34;", '"'))
+        self.assertNotIn("10.40.40.20:80", (self.d / "etc/firewallo/nat/firewallo.nat").read_text())
+        self.assertIn('value="male"', self.manda("/nat/pubblica", interfaccia="ens19", proto="tcp", porta="1", verso="male").get_data(as_text=True))
+
+    def test_modifica(self):
+        z = self.d / "etc/firewallo/filter/fw2dmz"
+        z.write_text('# mio\n' + "".join(f'$NFT "add rule inet filter fw2dmz {t}"\n' for t in (
+            r'ip saddr 0.0.0.0/0 tcp dport 81 counter accept comment \"uno\"', "tcp dport 82 counter accept",
+            "ip saddr { 10.0.0.1, 10.0.0.2 } tcp dport 83 counter accept", "tcp dport 84 ip saddr $LANRANGE counter accept")))
+
+        def apri(n, extra=""):
+            m = self.pagina(f"/regole/fw2dmz/{n}{extra}")
+            return m, html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1])
+        m, prima = apri(1)
+        for t in ('value="uno"', 'value="81"', 'value="0.0.0.0/0"'):
+            self.assertIn(t, m)
+        # Salvata senza toccare niente, resta la stessa regola: non si apre anche a IPv6
+        self.manda("/regole/fw2dmz/aggiungi", n=1, prima=prima, proto="tcp", porta="81", da="0.0.0.0/0", nome="uno", azione="accept")
+        self.assertIn(r'ip saddr 0.0.0.0/0 tcp dport 81 counter accept comment \"uno\"', z.read_text().splitlines()[1])
+        self.manda("/regole/fw2dmz/aggiungi", n=1, prima=prima, proto="udp", porta="91", da="10.0.0.9", nome="nuova", azione="drop", log="1")
+        righe = z.read_text().splitlines()
+        self.assertIn("ip saddr 10.0.0.9 udp dport 91", righe[1])
+        self.assertIn("dport 82", righe[2])
+        # Aperta prima che cambiasse: non si tocca
+        self.assertIn("Intanto le regole sono cambiate", self.manda("/regole/fw2dmz/aggiungi", n=1, prima=prima, proto="tcp", porta="1").get_data(as_text=True))
+        # Rifiutata: il modulo resta aperto con quello che si era scritto
+        _, prima = apri(2)
+        p = self.manda("/regole/fw2dmz/aggiungi", n=2, prima=prima, proto="tcp", porta="boh", nome="due", azione="accept").get_data(as_text=True)
+        self.assertIn('value="boh"', p)
+        # Troppo particolare per il modulo: si modifica il testo
+        m, prima = apri(3)
+        self.assertIn('name="testo"', m)
+        self.assertIn("{ 10.0.0.1, 10.0.0.2 }", m)
+        self.manda("/regole/fw2dmz/libera", n=3, prima=prima, testo=prima.replace("10.0.0.2", "10.0.0.7"))
+        self.assertIn("10.0.0.7", z.read_text().splitlines()[3])
+        self.assertIn('name="testo"', apri(2, "?come=testo")[0])
+        self.assertIn("Modifica nel file", self.pagina("/regole/fw2dmz"))
+        self.assertEqual(len(z.read_text().splitlines()), 5)
+
+    def test_ordine(self):
+        z = self.d / "etc/firewallo/filter/fw2vpns"
+        z.write_text("".join(f'$NFT "add rule inet filter fw2vpns tcp dport {p} counter accept"\n' for p in (1, 2, 3)) + "X=1\n"
+                     + '$NFT "add rule inet filter fw2vpns tcp dport 4 counter accept"\n')
+        riga = lambda n: re.search(rf'(?s)<tr [^>]*id="r-fw2vpns-{n}".*?</tr>', self.pagina("/regole"))[0]
+        posti = lambda n: re.findall(r'name="posto" value="(\d*)"', riga(n))
+        self.assertEqual([posti(n) for n in (1, 2, 3, 4, 5)], [["", "2"], ["1", "3"], ["2", ""], [], []])
+        prima = "tcp dport 3 counter accept"
+        r = self.c.post("/regole/fw2vpns/sposta", data={"csrf": self.gettone(), "n": 3, "prima": prima, "posto": 1, "filtri": "?da=fw&cerca=a+b&x=1"})
+        self.assertEqual(r.headers["Location"], "/regole?da=fw&cerca=a+b#r-fw2vpns-1")
+        self.assertEqual(re.findall(r"dport (\d)", z.read_text()), ["3", "1", "2", "4"])
+        self.assertIn("Intanto le regole sono cambiate", self.manda("/regole/fw2vpns/sposta", n=3, prima=prima, posto=1).get_data(as_text=True))
+        self.assertIn("edit the file by hand", self.manda("/regole/fw2vpns/sposta", n=1, prima=prima, posto=5).get_data(as_text=True))
+        a = self.applica()
+        self.assertEqual(re.findall(r"dport (\d) ", re.search(r"(?s)chain fw2vpns {.*?}", a)[0]), ["3", "1", "2", "4"])
+
+    def test_porte_aperte_sempre_dopo_le_regole(self):
+        # Nel file TCPPORT sta sopra le regole: conta come le carica Firewallo, e la tabella deve dire lo stesso
+        z = self.d / "etc/firewallo/filter/dmz2vpns"
+        z.write_text('TCPPORT="70"\nUDPPORT=""\n$NFT "add rule inet filter dmz2vpns tcp dport 71 counter drop"\n')
+        p = self.pagina("/regole")
+        self.assertLess(p.index('id="r-dmz2vpns-1"'), p.index('id="r-dmz2vpns-porte"'))
+        self.assertNotIn('name="posto"', re.search(r'(?s)id="r-dmz2vpns-porte".*?</tr>', p)[0])
+        a = re.search(r"(?s)chain dmz2vpns {.*?}", self.applica())[0]
+        self.assertLess(a.index("dport 71"), a.index("dport 70"))
+
+    def test_ordine_nat(self):
+        f = self.d / "etc/firewallo/nat/firewallo.nat"
+        for rete in ("10.21.0.0/24", "10.22.0.0/24"):
+            self.manda("/nat/uscita", interfaccia="ens19", da=rete)
+        p = self.pagina("/nat")
+        n, prima, su = re.search(r'name="n" value="(\d+)"><input type="hidden" name="prima" value="([^"]*10\.22[^"]*)"><button[^>]*value="(\d+)"', p).groups()
+        self.manda("/nat/sposta", n=n, prima=html.unescape(prima), posto=su)
+        self.assertLess(f.read_text().index("10.22.0.0"), f.read_text().index("10.21.0.0"))
+
+    def test_modifica_nat(self):
+        f = self.d / "etc/firewallo/nat/firewallo.nat"
+        self.manda("/nat/pubblica", interfaccia="ens7", proto="udp", porta="5060", verso="10.40.40.30", nome="voip", da="1.2.3.4", log="1", apri="no")
+        n = len(re.findall(r'(?m)^\$NFT', f.read_text()))
+        m = self.pagina(f"/nat/{n}")
+        for t in ("<option selected>ens7</option>", 'value="voip"', 'value="1.2.3.4"', 'value="10.40.40.30"', "checked"):
+            self.assertIn(t, m)
+        prima = html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1])
+        self.manda("/nat/pubblica", n=n, prima=prima, interfaccia="ens7", proto="udp", porta="5061", verso="10.40.40.31", nome="voip")
+        self.assertIn("dport 5061 counter dnat to 10.40.40.31", f.read_text())
+        self.assertNotIn("10.40.40.30", f.read_text())
+        prima = html.unescape(re.search(r'name="prima" value="([^"]*5061[^"]*)"', self.pagina("/nat"))[1])
+        self.manda("/nat/togli", n=n, prima=prima)
+        self.assertNotIn("voip", f.read_text())
+
+    def test_dpi(self):
+        p = self.manda("/dpi/aggiungi", nome="UFFICIO", da="10.0.0.0/24", quic="1").get_data(as_text=True)
+        self.assertIn("<b>UFFICIO</b>", p)
+        a = self.applica()
+        self.assertIn('comment "UFFICIO"', a)
+        self.assertIn("UFFICIO_QUIC", a)
+        if "Suricata non è installato" not in p:
+            self.assertIn("YouTube bloccato", self.manda("/dpi/blocca", nome="YouTube").get_data(as_text=True))
+            self.assertIn("youtube.com", (self.d / "etc/firewallo/suricata/block.rules").read_text())
+            self.manda("/dpi/sblocca", nome="YouTube")
+        self.manda("/dpi/togli", nome="UFFICIO")
+        self.assertNotIn("UFFICIO", self.file("dpi"))
+
+    def test_rete(self):
+        p = self.pagina("/rete")
+        self.assertIn("10.40.40.1/24", p)
+        conf = self.d / "etc/firewallo/firewallo.conf"
+        prima = conf.read_text()
+        self.assertIn("Niente da cambiare", self.manda("/rete", zona_ens18="LANIF").get_data(as_text=True))
+        self.assertEqual(conf.read_text(), prima)
+        p = self.manda("/rete", zona_ens20="LANIF", zona_wg0="", nuova="ppp0", zona_nuova="WANIF", DNS4="", LANRANGE="10.0.0.0/24  10.1.0.0/24").get_data(as_text=True)
+        self.assertIn("Cambiato", p)
+        for riga in ('LANIF="ens18 ens20"', 'WANIF="ens19 ppp0"', 'DMZIF=""', 'VPNIF=""', 'DNS4=""', 'LANRANGE="10.0.0.0/24 10.1.0.0/24"'):
+            self.assertIn(riga, conf.read_text())
+        self.assertIn("wrong network", self.manda("/rete", LANRANGE="boh").get_data(as_text=True))
+        conf.write_text(prima)
+
+    def test_file(self):
+        p = self.pagina("/file/route")
+        md5 = re.search(r'name="md5" value="(\w+)"', p)[1]
+        self.manda("/file/route", md5=md5, contenuto="# prova\r\nexport X='<b>'\r\n")
+        rotte = self.d / "etc/firewallo/route/firewallo.route"
+        self.assertEqual(rotte.read_text(), "# prova\nexport X='<b>'\n")
+        self.assertIn("X=&#39;&lt;b&gt;", self.pagina("/file/route"))
+        p = self.manda("/file/route", md5=md5, contenuto="altro").get_data(as_text=True)
+        self.assertIn("changed in the meantime", p)
+        self.assertIn("altro\n</textarea>", p)
+        md5 = re.search(r'name="md5" value="(\w+)"', self.pagina("/file/route"))[1]
+        self.assertIn("wrong syntax", self.manda("/file/route", md5=md5, contenuto="if then").get_data(as_text=True))
+        self.assertIn("troppo grande", self.manda("/file/route", md5=md5, contenuto="#" * 70000).get_data(as_text=True))
+        self.assertIn("File scritto", self.manda("/file/route", md5=md5, contenuto="#" * 65000).get_data(as_text=True))
+        self.manda("/file/sysctl", md5="new", contenuto="net.ipv4.ip_forward=1")
+        self.assertEqual((self.d / "sys/sysctl.d/firewallo.conf").read_text(), "net.ipv4.ip_forward=1\n")
+        self.assertEqual(self.c.get("/file/passwd").status_code, 404)
+
+    def test_log_e_regole_attive(self):
+        p = self.pagina("/log?filtro=INPUT_DROP")
+        self.assertIn("203.0.113.10:41000", p)
+        self.assertNotIn("93.184.216.34", p)
+        self.assertIn("chain lan2wan", self.pagina("/attive"))
+
+    def test_backup(self):
+        prima = self.file("lan2lan")
+        dati = self.manda("/backup/scarica").data
+        self.assertEqual(dati[:2], b"\x1f\x8b")
+        self.manda("/regole/lan2lan/aggiungi", proto="tcp", porta="4321")
+        self.assertIn("4321", self.file("lan2lan"))
+        self.assertIn("Configurazione ripristinata", self.manda("/backup/ripristina", backup=(io.BytesIO(dati), "b.tar.gz")).get_data(as_text=True))
+        self.assertEqual(self.file("lan2lan"), prima)
+        self.assertIn("not a firewallo backup", self.manda("/backup/ripristina", backup=(io.BytesIO(b"x"), "b")).get_data(as_text=True))
+
+    def test_ferma_e_riavvia(self):
+        self.assertIn("Fermo: tutto aperto", self.manda("/ferma/stop").get_data(as_text=True))
+        self.assertNotIn("policy drop", self.attive())
+        self.assertIn("policy drop", self.applica())
+
+    def test_testo_ostile_nelle_regole_non_diventa_html(self):
+        with open(self.d / "etc/firewallo/filter/wan2wan", "a") as f:
+            f.write('\n# x\necho "<script>alert(1)</script>"\n')
+        p = self.pagina("/regole/wan2wan")
+        self.assertNotIn("<script>alert", p)
+        self.assertIn("&lt;script&gt;alert", p)
+
+    def test_firewall_collegati(self):
+        self.assertIn("indirizzo valido", self.manda("/firewall/aggiungi", nome="X", host="-oProxyCommand=touch").get_data(as_text=True))
+        self.manda("/firewall/aggiungi", nome="Secondo", host="10.0.0.2", porta="2222")
+        with self.app.app_context():
+            numero = db.riga("SELECT id FROM firewall WHERE nome='Secondo'")["id"]
+        self.assertIn("Secondo", self.pagina("/firewall"))
+        self.assertNotIn("10.0.0.2:2222</span>", self.manda(f"/firewall/{numero}/togli").get_data(as_text=True))
+
+
+if __name__ == "__main__":
+    unittest.main()

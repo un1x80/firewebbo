@@ -1,0 +1,10 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo with context %}
+{% block titolo %}Account{% endblock %}
+{% block contenuto %}
+<div class="griglia"><section class="pannello largo5"><header><h2>Cambia password</h2></header><form class="dentro" method="post">{{ csrf_campo() }}
+  <label>Password attuale<input type="password" name="vecchia" required autocomplete="current-password"></label>
+  <label>Password nuova, almeno 10 caratteri<input type="password" name="nuova" required minlength="10" autocomplete="new-password"></label>
+  <label>Ripeti la nuova<input type="password" name="ripeti" required minlength="10" autocomplete="new-password"></label>
+  <div><button>Cambia password</button></div></form></section></div>
+{% endblock %}

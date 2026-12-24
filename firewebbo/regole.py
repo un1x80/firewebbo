@@ -1,0 +1,220 @@
+"""Traduce le regole nft in campi da mostrare. Quello che non riconosce resta visibile come testo."""
+import ipaddress
+import re
+from collections import Counter
+
+ZONE = ("lan", "wan", "dmz", "vpns", "fw")
+NOMI = {"lan": "LAN", "wan": "WAN", "dmz": "DMZ", "vpns": "VPN", "fw": "Firewall"}
+AZIONI = {"accept": "Accetta", "drop": "Scarta", "reject": "Rifiuta"}
+OVUNQUE = {"0.0.0.0/0", "::/0"}
+
+
+def separa(zona):
+    da, a = zona.split("2")
+    return da, a
+
+
+def leggi(regola):
+    testo = regola["text"]
+    r = {"n": regola["n"], "testo": testo, "tipo": regola["type"], "catena": regola.get("chain", ""), "da": "", "a": "", "proto": "", "porta": "",
+         "sorgente": "", "azione": "", "nome": "", "log": False, "altro": "", "scritto_da": "", "scritto_a": ""}
+    if regola["type"] != "rule":
+        r["altro"] = testo
+        return r
+
+    def prendi(modello):
+        nonlocal testo
+        m = re.search(modello, testo)
+        if not m:
+            return None
+        testo = testo[:m.start()] + " " + testo[m.end():]
+        return m
+
+    if m := prendi(r'\bcomment "([^"]*)"'):
+        r["nome"] = m[1].strip()
+    if m := prendi(r'\blog prefix "([^"]*)"'):
+        r["log"] = True
+        # Il vecchio Add Rule metteva il nome solo nel log: "lan2wan: nome"
+        r["nome"] = r["nome"] or re.sub(r"^\w+ ?: ?", "", m[1]).strip()
+    for campo, chiave in (("saddr", "da"), ("daddr", "a")):
+        if m := prendi(rf"\bip6? {campo} (\{{[^}}]*\}}|\S+)"):
+            r[chiave] = "" if m[1] in OVUNQUE else m[1]
+            r["scritto_" + chiave] = m[1]
+    for campo, chiave in (("sport", "sorgente"), ("dport", "porta")):
+        if m := prendi(rf"\b(tcp|udp) {campo} (\{{[^}}]*\}}|\S+)"):
+            r["proto"] = m[1].upper()
+            r[chiave] = "" if m[2] == "1-65535" else m[2]
+    if m := prendi(r"\b(accept|drop|reject)\s*$"):
+        r["azione"] = m[1]
+    r["altro"] = " ".join(re.sub(r"\bcounter\b", " ", testo).split())
+    return r
+
+
+INDIRIZZO = re.compile(r"[0-9a-fA-F.:]+(/\d+)?")
+PORTA = re.compile(r"\d+(-\d+)?")
+NOME = re.compile(r"[a-zA-Z0-9 _.,:/-]{0,60}")
+
+
+def _campi_buoni(indirizzi, porte, nome):
+    return all(not x or INDIRIZZO.fullmatch(x) for x in indirizzi) and all(not x or PORTA.fullmatch(x) for x in porte) \
+        and bool(NOME.fullmatch(nome))
+
+
+def modulo(r):
+    """I campi per modificare la regola, o None se il modulo ne perderebbe un pezzo: allora si modifica il testo."""
+    if r["tipo"] != "rule" or r["altro"] or not r["proto"] or not r["azione"] \
+            or not _campi_buoni((r["scritto_da"], r["scritto_a"]), (r["porta"], r["sorgente"]), r["nome"]):
+        return None
+    # Gli indirizzi come sono scritti: 0.0.0.0/0 vale solo per IPv4, un campo vuoto anche per IPv6
+    return {"nome": r["nome"], "azione": r["azione"], "proto": r["proto"].lower(), "porta": r["porta"] or "any",
+            "da": r["scritto_da"], "a": r["scritto_a"], "sorgente": r["sorgente"], "log": r["log"]}
+
+
+def modulo_nat(r):
+    if r["tipo"] != "rule" or r["altro"] or not r["interfaccia"] or r["a"] or r["sorgente"]:
+        return None
+    f = {"nome": r["nome"], "interfaccia": r["interfaccia"], "da": r["scritto_da"], "proto": r["proto"].lower(),
+         "porta": r["porta"] or ("any" if r["proto"] else ""), "log": r["log"]}
+    if r["verso"] == "porta":
+        verso, _, interna = r["diventa"].partition(":")
+        buono = r["proto"] and verso and _campi_buoni((f["da"], verso), (r["porta"], interna), r["nome"])
+        f.update(verso=verso, porta_interna=interna, apri="no")
+    else:
+        nuovo = "" if r["masquerade"] else r["diventa"]
+        buono = f["da"] and r["diventa"] and _campi_buoni((f["da"], nuovo), (r["porta"],), r["nome"])
+        f.update(nuovo=nuovo, uscita=True)
+    return f if buono else None
+
+
+def zona(dati):
+    """Una zona di "list" con le regole già tradotte."""
+    regole = [leggi(r) for r in dati["rules"]]
+    porte = [("TCP", p) for p in dati["tcp"]] + [("UDP", p) for p in dati["udp"]]
+    aperture = len(porte) + sum(r["azione"] == "accept" for r in regole)
+    return {"zona": dati["zone"], "regole": regole, "porte": porte, "aperture": aperture,
+            "blocchi": sum(r["azione"] in ("drop", "reject") for r in regole)}
+
+
+def vicine(regole):
+    """A ogni regola il numero di quella sopra e sotto con cui si può scambiare. Oltre le righe scritte a mano non si passa."""
+    for i, r in enumerate(regole):
+        r["su"] = r["giu"] = None
+        if r["tipo"] != "rule":
+            continue
+        for verso, altre in (("su", reversed(regole[:i])), ("giu", regole[i + 1:])):
+            for x in altre:
+                if x["tipo"] != "rule":
+                    break
+                if x["catena"] == r["catena"]:
+                    r[verso] = x["n"]
+                    break
+    return regole
+
+
+def tabella(zone):
+    """Tutte le regole in una tabella sola: ogni riga ha origine e destinazione, le catene di Firewallo non si vedono."""
+    righe = []
+    for da in ZONE:
+        for a in ZONE:
+            z = zone.get(f"{da}2{a}")
+            if not z:
+                continue
+            dove = {"zona": z["zona"], "zona_da": da, "zona_a": a}
+            righe += [{**r, **dove} for r in vicine(z["regole"])]
+            if z["porte"]:
+                gruppi = [(p, [x for q, x in z["porte"] if q == p]) for p in ("TCP", "UDP")]
+                righe.append({**dove, "tipo": "porte", "nome": "Porte aperte a tutti", "azione": "accept", "log": True, "altro": "",
+                              "testo": " ".join(x for _, x in z["porte"]), "gruppi": [g for g in gruppi if g[1]]})
+    return righe
+
+
+def conteggi(zone):
+    """Per ogni zona di partenza: quante regole accettano (le porte aperte valgono una per una) e quante bloccano."""
+    return [(da, sum(z["aperture"] for n, z in zone.items() if n.startswith(da + "2")),
+             sum(z["blocchi"] for n, z in zone.items() if n.startswith(da + "2"))) for da in ZONE]
+
+
+def leggi_nat(regola):
+    """Come leggi, per le regole di firewallo.nat."""
+    r = leggi(regola)
+    r.update(verso="porta" if regola["chain"] == "PREROUTING" else "uscita", interfaccia="", diventa="", masquerade=False)
+    if r["tipo"] != "rule":
+        return r
+    if m := re.search(r'\b[io]ifname "?([^"\s]+)"?', r["altro"]):
+        r["interfaccia"] = m[1]
+        r["altro"] = r["altro"].replace(m[0], " ", 1)
+    if m := re.search(r"\b(?:(?:dnat|snat)(?: ip)? to (\S+)|(masquerade))", r["altro"]):
+        r["diventa"], r["masquerade"] = m[1] or "indirizzo dell'interfaccia", bool(m[2])
+        r["altro"] = r["altro"].replace(m[0], " ", 1)
+    r["altro"] = " ".join(r["altro"].split())
+    return r
+
+
+# ---------- firewallo.conf ----------
+ZONE_CONF = {"LANIF": "lan", "WANIF": "wan", "DMZIF": "dmz", "VPNIF": "vpns"}
+CAMPI_CONF = ("LANRANGE", "DMZRANGE", "DNS1", "DNS2", "DNS3", "DNS4", "IPV6", "DEBUG", "LANG")
+
+
+def schede(risposta):
+    """Interfacce del firewall con la loro zona; anche quelle scritte in firewallo.conf che ora non ci sono."""
+    zona_di = {}
+    for k in ZONE_CONF:
+        for nome in risposta["conf"].get(k, "").split():
+            zona_di.setdefault(nome, k)
+    presenti = [{**i, "presente": True} for i in risposta["interfaces"] if i["name"] != "lo"]
+    nomi = {i["name"] for i in presenti}
+    presenti += [{"name": n, "state": "", "addresses": [], "presente": False} for n in zona_di if n not in nomi]
+    for i in presenti:
+        i["zona"] = zona_di.get(i["name"], "")
+    return presenti
+
+
+def zone_scelte(conf, modulo):
+    """Nuovi elenchi LANIF, WANIF... Chi resta nella sua zona tiene il posto: le regole possono usare $WANIF_1, $LANIF_2."""
+    scelte = {k[5:]: v for k, v in modulo.items() if k.startswith("zona_") and k != "zona_nuova"}
+    nuova = modulo.get("nuova", "").strip()
+    if nuova:
+        scelte[nuova] = modulo.get("zona_nuova", "")
+    elenchi = {}
+    for k in ZONE_CONF:
+        prima = conf.get(k, "").split()
+        tieni = [n for n in prima if scelte.get(n, k) == k]
+        elenchi[k] = " ".join(tieni + [n for n, z in scelte.items() if z == k and n not in prima])
+    return elenchi
+
+
+# ---------- file e log ----------
+FILE = {"conf": ("firewallo.conf", "Interfacce, reti, DNS"), "nat": ("firewallo.nat", "NAT"),
+        "mangle": ("firewallo.mangle", "Marcature e MSS"), "route": ("firewallo.route", "Rotte, eseguito a ogni avvio delle regole"),
+        "dpi": ("filter/dpi", "Traffico mandato a Suricata"), "interfaces": ("network/interfaces", "Rete della macchina"),
+        "sysctl": ("sysctl.d/firewallo.conf", "Impostazioni del kernel")}
+PERIODI = {"1m": "Ultimo minuto", "1h": "Ultima ora", "1d": "Ultimo giorno", "1w": "Ultima settimana"}
+
+
+def voce_log(riga):
+    """2026-12-24T10:00:00+01:00 fw kernel: ACCEPTED tcp 80 lan2wan : IN=ens18 OUT=ens19 SRC=... -> campi"""
+    m = re.match(r"(\S+) \S+ kernel: (?:\[[^]]*\] ?)?(.*?):? *(?=IN=)", riga)
+    v = dict(re.findall(r"\b(IN|OUT|SRC|DST|PROTO|SPT|DPT)=(\S*)", riga))
+    motivo = m[2].strip(" :") if m else ""
+    return {"ora": m[1][:19].replace("T", " ") if m else "", "motivo": motivo, "riga": riga,
+            "scartato": bool(re.search(r"DROP|REJECT|bad_tcp|scart", motivo, re.I)), **{k: v.get(k, "") for k in
+            ("IN", "OUT", "SRC", "DST", "PROTO", "SPT", "DPT")}}
+
+
+def breve(indirizzo):
+    """I log scrivono gli IPv6 per esteso: qui nella forma corta."""
+    try:
+        return ipaddress.ip_address(indirizzo).compressed
+    except ValueError:
+        return indirizzo
+
+
+def scartati(testo, quanti=5):
+    """Chi compare di più nel traffico scartato, con le porte che ha cercato."""
+    voci = [v for v in map(voce_log, testo.splitlines()) if v["scartato"] and v["SRC"]]
+    porte = {}
+    for v in voci:
+        if v["DPT"]:
+            porte.setdefault(v["SRC"], Counter())[v["DPT"]] += 1
+    return [{"da": da, "breve": breve(da), "n": n, "porte": ", ".join(p for p, _ in porte.get(da, Counter()).most_common(3)) or "—"}
+            for da, n in Counter(v["SRC"] for v in voci).most_common(quanti)]

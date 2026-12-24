@@ -1,0 +1,10 @@
+<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Entra · Firewebbo, Firewallo UI</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='stile.css') }}"><link rel="icon" href="{{ url_for('static', filename='icona.svg') }}"></head>
+<body class="ingresso"><main>
+  <div class="marchio"><img src="{{ url_for('static', filename='icona.svg') }}" alt="" width="40" height="40"><span>Firewebbo<small>Firewallo UI</small></span></div>
+  {% for tipo, testo in get_flashed_messages(with_categories=true) %}<p class="avviso {{ tipo }}" role="alert">{{ testo }}</p>{% endfor %}
+  {% if vuoto %}<p class="avviso medio">Non c'è ancora nessun utente. Dal terminale: <code>./avvia.sh utente</code></p>{% endif %}
+  <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Nome<input name="nome" required autofocus autocomplete="username"></label>
+    <label>Password<input type="password" name="password" required autocomplete="current-password"></label>
+    <button>Entra</button></form></main></body></html>

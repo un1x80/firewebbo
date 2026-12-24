@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo with context %}
+{% block titolo %}File{% endblock %}
+{% block contenuto %}
+<div class="griglia"><nav class="pannello largo4" aria-label="File"><header><h2>File di configurazione</h2></header>
+  <ul class="elenco-file">{% for k, (testo, cosa) in FILE.items() %}<li><a href="{{ url_for('file', nome=k) }}"{% if k == nome %} class="qui" aria-current="page"{% endif %}><span class="mono">{{ testo }}</span><small>{{ cosa }}</small></a></li>{% endfor %}</ul>
+  <form class="dentro" action="{{ url_for('file_inizio') }}"><label>Regole tra due zone<select name="nome">{% for da in ZONE %}{% for a in ZONE %}{% set n = da ~ '2' ~ a %}<option value="{{ n }}"{% if n == nome %} selected{% endif %}>Da {{ NOMI[da] }} a {{ NOMI[a] }} ({{ n }})</option>{% endfor %}{% endfor %}</select></label><div><button class="secondario">Apri</button></div></form></nav>
+<section class="pannello largo8">{% if d.file %}<header><h2 class="mono taglia">{{ d.file.path }}</h2></header><div class="dentro">
+  <p class="nota">{% if nome in ('interfaces', 'sysctl') %}Vale dal prossimo riavvio della macchina. Un errore qui può lasciare il firewall senza rete, e non torna indietro da solo.{% else %}È uno script eseguito da root e vale dopo Applica. Prima di scriverlo si controlla la sintassi e si tiene una copia.{% endif %}</p>
+  {% if strano %}<p class="avviso medio">Il file contiene caratteri non UTF-8: modificalo dal firewall.</p>{% else %}
+  <form method="post">{{ csrf_campo() }}<input type="hidden" name="md5" value="{{ md5 }}"><textarea class="mono grande" name="contenuto" spellcheck="false" wrap="off" aria-label="Contenuto del file">
+{{ contenuto }}</textarea><div class="fondo"><button>Salva il file</button></div></form>{% endif %}</div>
+  {% else %}<p class="vuoto">Il file torna visibile quando il firewall risponde.</p>{% endif %}</section></div>
+{% endblock %}

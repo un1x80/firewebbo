@@ -1,0 +1,47 @@
+#!/bin/bash
+# Firewallo vero in una rete isolata di questo PC, per provare Firewebbo senza un firewall. Non serve root.
+# uso: . demo/prepara.sh [cartella]     (serve ../firewallo-27, oppure FIREWALLO=/percorso)
+# Il comando "ssh" finto entra nella rete isolata ed esegue proprio la riga command= di authorized_keys.
+QUI=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+D=${1:-$QUI/lavoro}; F=${FIREWALLO:-$QUI/../../firewallo-27}
+[ -x "$F/usr/sbin/firewallo-ctl" ] || { echo "manca Firewallo 27 in $F"; return 1 2>/dev/null || exit 1; }
+mkdir -p "$D/bin" "$D/sys/network" "$D/sys/sysctl.d" "$D/var/log/firewallo/suricata"; cp -r "$F/etc" "$F/usr" "$D/"
+grep -rlIE '/(etc|usr/share|usr/libexec|var/log|var/lib|run)/firewallo' "$D/etc" "$D/usr" | xargs sed -i -E \
+    "s#/(etc|usr/share|usr/libexec|var/log|var/lib|run)/firewallo#$D/\1/firewallo#g"
+echo "VERS=\"$(sed -n '1s/.*(\(.*\)).*/\1/p' "$F/debian/changelog")\"" > "$D/usr/share/firewallo/lib/version"
+Z=$D/etc/firewallo/filter
+printf '\n$NFT "add rule inet filter lan2wan ip saddr 10.0.0.0/24 tcp dport 8090 counter accept comment \\"gestionale\\""\n$NFT "add rule inet filter lan2wan ip saddr 10.0.0.66 udp dport 443 log prefix \\"lan2wan : tv \\" counter drop comment \\"tv ospiti\\""\n' >> "$Z/lan2wan"
+printf '\nnft "add rule ip filter wan2dmz ip saddr 0.0.0.0/0 ip daddr 10.40.40.10/32 tcp sport 1-65535 tcp dport 443 log prefix \\"wan2dmz: sito_web  \\" counter accept"\n' >> "$Z/wan2dmz"
+printf '\n$NFT "add rule inet filter vpns2lan ip saddr 10.8.0.0/24 tcp dport 3389 counter accept comment \\"desktop remoto\\""\n' >> "$Z/vpns2lan"
+cat > "$D/bin/systemd-run" <<A
+#!/bin/bash
+for a in "\$@"; do case "\$a" in --on-active=*) s=\${a#*=} ;; esac; done
+setsid bash -c 'sleep '\$s'; exec "\$@"' _ "\${@: -2}" > /dev/null 2>&1 & echo \$! > "$D/timer.pid"
+A
+cat > "$D/bin/systemctl" <<A
+#!/bin/bash
+[ "\$1" != stop ] || [ ! -e "$D/timer.pid" ] || pkill -P "\$(cat "$D/timer.pid")" sleep
+exit 0
+A
+printf 'auto lo\niface lo inet loopback\n\nauto ens18\niface ens18 inet static\n\taddress 10.0.0.1/24\n' > "$D/sys/network/interfaces"
+echo '$NFT "add rule ip nat PREROUTING iifname \"ens19\" tcp dport 443 counter dnat to 10.40.40.10 comment \"sito web\""' >> "$D/etc/firewallo/nat/firewallo.nat"
+cat > "$D/bin/journalctl" <<A
+#!/bin/bash
+for i in 50 40 30 20 10; do t=\$(date -d "\$i seconds ago" +%FT%T%:z)
+echo "\$t fw kernel: ACCEPTED tcp 443 lan2wan : IN=ens18 OUT=ens19 SRC=10.0.0.\$i DST=93.184.216.34 LEN=60 PROTO=TCP SPT=5\${i}00 DPT=443"
+echo "\$t fw kernel: INPUT_DROP : IN=ens19 OUT= SRC=203.0.113.\$i DST=198.51.100.2 LEN=40 PROTO=TCP SPT=4\${i}00 DPT=23"; done
+A
+cat > "$D/bin/ssh" <<A
+#!/bin/bash
+[ ! -e "$D/spento" ] || { echo "ssh: connect to host demo port 22: Connection timed out" >&2; exit 255; }
+export SSH_ORIGINAL_COMMAND="\${@: -1}"
+riga=\$(cd "$QUI/.." && .venv/bin/python -c 'import re,sys; from firewebbo.firewall import riga_autorizzazione as r; print(re.search(r"command=\"((?:[^\"\\\\]|\\\\.)*)\"", r(sys.argv[1]))[1].replace("\\\\\"", "\""))' "\$FIREWEBBO_DATI")
+exec nsenter -t \$(cat "$D/rete.pid") -U -n --preserve-credentials env FIREWALLO_ETC="$D/sys" PATH="$D/bin:\$PATH:/usr/sbin" unshare -m bash -c "mount -t sysfs sys /sys; \${riga/\/usr\/sbin/$D\/usr\/sbin}"
+A
+chmod +x "$D"/bin/*
+unshare -rn sleep infinity & echo $! > "$D/rete.pid"; sleep 0.3
+nsenter -t "$(cat "$D/rete.pid")" -U -n --preserve-credentials env PATH="$PATH:/usr/sbin" bash -c '
+for r in ens18:10.0.0.1/24 ens19:198.51.100.2/30 ens20:10.40.40.1/24; do ip link add ${r%%:*} type bridge && ip addr add ${r#*:} dev ${r%%:*} && ip link set ${r%%:*} up; done' 2>/dev/null
+sed -i -e 's/^LANIF="[^"]*"/LANIF="ens18"/' -e 's/^WANIF="[^"]*"/WANIF="ens19"/' -e 's/^DMZIF="[^"]*"/DMZIF="ens20"/' -e 's/^VPNIF="[^"]*"/VPNIF="wg0"/' -e 's/^LANRANGE="[^"]*"/LANRANGE="10.0.0.0\/24"/' "$D/etc/firewallo/firewallo.conf"
+export FIREWEBBO_DATI=$D/dati PATH="$D/bin:$PATH"
+nsenter -t "$(cat "$D/rete.pid")" -U -n --preserve-credentials env PATH="$PATH:/usr/sbin" bash "$D/usr/libexec/firewallo/firewallo.nft" start > "$D/start.log" 2>&1
