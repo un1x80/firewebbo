@@ -218,3 +218,80 @@ def scartati(testo, quanti=5):
             porte.setdefault(v["SRC"], Counter())[v["DPT"]] += 1
     return [{"da": da, "breve": breve(da), "n": n, "porte": ", ".join(p for p, _ in porte.get(da, Counter()).most_common(3)) or "—"}
             for da, n in Counter(v["SRC"] for v in voci).most_common(quanti)]
+
+
+# ---------- blocchi proposti da BlueView ----------
+_PORTA = re.compile(r"[0-9]{1,5}")
+_PROTO = {"tcp", "udp"}
+
+
+def _indirizzo(s):
+    try:
+        return str(ipaddress.ip_address((s or "").strip()))
+    except ValueError:
+        return ""
+
+
+def _catena(c):
+    try:
+        da, a = separa(c)
+    except ValueError:
+        return ""
+    return c if da in ZONE and a in ZONE else ""
+
+
+def proposta_blocco(v):
+    """I dati mandati da BlueView, controllati uno per uno (arrivano da un'altra pagina: niente si fida)."""
+    what, remoto, host = v.get("what", ""), _indirizzo(v.get("remote")), _indirizzo(v.get("host"))
+    if what not in ("ip", "connection", "host") or (what != "host" and not remoto) or (what != "ip" and not host):
+        return None
+    porta = v.get("port", "")
+    porta = porta if _PORTA.fullmatch(porta or "") and 0 < int(porta) < 65536 else ""
+    proto = v.get("proto", "").lower()
+    catene = [c for c in dict.fromkeys(_catena(x.strip()) for x in v.get("chains", "").split(",")[:10]) if c]
+    nome = lambda k: re.sub(r"[^A-Za-z0-9 ._:/@-]", "", v.get(k, ""))[:80]
+    return {"what": what, "remote": remoto, "host": host, "remote_name": nome("remote_name"), "host_name": nome("host_name"),
+            "country": nome("country")[:3], "port": porta, "proto": proto if proto in _PROTO else "",
+            "chain": _catena(v.get("chain", "")), "chains": catene,
+            "dir": v.get("dir", "") if v.get("dir", "") in ("in", "out", "lan") else ""}
+
+
+def _fam(ip):
+    return "ip6" if ":" in ip else "ip"
+
+
+def _lato(zona, ip):
+    """Da che parte sta l'IP esterno nella catena: wan2fw, wan2lan -> sorgente; lan2wan, fw2wan -> destinazione."""
+    return "saddr" if separa(zona)[0] == "wan" else "daddr"
+
+
+def scelte_blocco(p, presenti):
+    """Le scelte possibili, ognuna per una sola catena, con il modulo dell'editor già compilato: o i campi del modulo
+    (proto, porta, da, a, nome, azione) o il testo nft, se serve tutto il traffico (TCP, UDP, ICMP...)."""
+    out, R, H = [], p["remote"], p["host"]
+    if R:
+        # le catene dove l'IP è stato visto (da BlueView); se non si sa: entrando verso il firewall e uscendo dalla lan
+        viste = [c for c in ([p["chain"]] if p["chain"] else []) + p["chains"] if c in presenti and "wan" in separa(c)]
+        for z in dict.fromkeys(viste or [c for c in ("wan2fw", "wan2lan", "lan2wan") if c in presenti]):
+            lato = _lato(z, R)
+            out.append({"id": f"ip-{z}", "zona": z, "titolo": f"Blocca {R} in {z}",
+                        "spiega": ("Tutto il traffico che arriva da questo indirizzo" if lato == "saddr" else
+                                   "Tutto il traffico diretto a questo indirizzo") + f" nella catena {z}" + (" (dove BlueView l'ha visto)" if viste else "") + ".",
+                        "modulo": {"testo": f'{_fam(R)} {lato} {R} counter drop comment "BlueView blocco {R}"'}})
+    if R and H and p["chain"] in presenti and _fam(R) == _fam(H) and p["port"] and p["proto"]:
+        src, dst = (R, H) if p["dir"] == "in" else (H, R)
+        out.append({"id": f"connection-{p['chain']}", "zona": p["chain"], "titolo": f"Blocca solo questa connessione in {p['chain']}",
+                    "spiega": f"Da {src} verso {dst} porta {p['port']}/{p['proto']}.",
+                    "modulo": {"proto": p["proto"], "porta": p["port"], "da": src, "a": dst, "sorgente": "",
+                               "nome": f"BlueView blocco {p['host_name'] or H}"[:60], "azione": "drop", "log": ""}})
+    if H:
+        z = (separa(p["chain"])[1] if p["dir"] == "in" else separa(p["chain"])[0]) if p["chain"] else "lan"
+        if f"{z}2wan" in presenti and z != "wan":
+            out.append({"id": f"host-{z}2wan", "zona": f"{z}2wan", "titolo": f"Isola {p['host_name'] or H} da internet in {z}2wan",
+                        "spiega": "Il dispositivo non esce più su internet (resta raggiungibile nella sua rete).",
+                        "modulo": {"testo": f'{_fam(H)} saddr {H} counter drop comment "BlueView isolato {H}"'}})
+    out.sort(key=lambda s: not s["id"].startswith(p["what"]))
+    for s in out:
+        m = s["modulo"]
+        s["anteprima"] = m.get("testo") or f'{m["proto"]} dport {m["porta"]} from {m["da"]} to {m["a"]} {m["azione"]} ({m["nome"]})'
+    return out

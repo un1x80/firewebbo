@@ -1,6 +1,7 @@
 """Firewebbo: interfaccia web per Firewallo, da tenere fuori dal firewall."""
 import base64
 import hmac
+import json
 import os
 import re
 import secrets
@@ -44,6 +45,22 @@ def prepara_cartella(cartella):
 
 # http(s)://nome-o-ip[:porta][/pagina]: finisce nella Content-Security-Policy, quindi niente spazi, virgole o punti e virgola
 BLUEVIEW = re.compile(r"(https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?)(?:/[A-Za-z0-9/_.%#?&=~-]*)?")
+BLUEVIEW_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")      # id del firewall in firewalls.json di BlueView
+
+
+def biglietto_blueview(chiave, fw_id, utente, lingua="it", durata=60, origine=""):
+    """Biglietto per entrare in BlueView senza password (JWT HS256, protocollo /embed di BlueView): vale una volta,
+    per 60 secondi, solo per questo firewall e in sola lettura. Con l'origine di Firewebbo, BlueView può proporre
+    blocchi (messaggio blueview:block alla pagina): la regola la scrive Firewebbo, dopo la conferma di chi la guarda."""
+    def b64(b):
+        return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+    adesso = int(time.time())
+    testa = b64(json.dumps({"alg": "HS256", "typ": "JWT", "kid": fw_id}, separators=(",", ":")).encode())
+    corpo = b64(json.dumps({"fw": fw_id, "iat": adesso, "exp": adesso + durata, "jti": secrets.token_hex(12),
+                            "u": utente, "app": "Firewebbo", "lang": lingua,
+                            **({"origin": origine, "actions": ["block"]} if origine else {})}, separators=(",", ":")).encode())
+    firma = hmac.new(chiave.encode(), f"{testa}.{corpo}".encode(), "sha256").digest()
+    return f"{testa}.{corpo}.{b64(firma)}"
 
 
 def crea_app(cartella=None):
@@ -269,7 +286,7 @@ def crea_app(cartella=None):
     @serve_firewall
     def aggiungi(zona=None):
         zona = zona_scelta(zona)
-        f = campi("proto", "porta", "da", "a", "sorgente", "nome", "azione", "log", "n")
+        f = campi("proto", "porta", "da", "a", "sorgente", "nome", "azione", "log", "n", "cima")
         comando = [f["proto"], f["porta"] or "any"]
         con_parole(comando, f, ("from", "da"), ("to", "a"), ("sport", "sorgente"), ("comment", "nome"))
         if f["log"]:
@@ -285,6 +302,10 @@ def crea_app(cartella=None):
             fatto = cambia("Regola modificata", f"{zona} {n}: {' '.join(parole)}", "edit", zona, n, *parole)
         else:
             fatto = cambia("Regola aggiunta", f"{zona}: {' '.join(parole)}", "add", zona, *parole)
+        if fatto and not f["n"] and request.form.get("cima") and str(fatto.get("n", "1")).isdigit() and int(fatto["n"]) > 1:
+            # in cima alla catena: nft usa la prima regola che corrisponde (blocchi proposti da BlueView)
+            if agisci("Regola spostata in cima", f"{zona}: da {fatto['n']} a 1", "move", zona, int(fatto["n"]), 1):
+                fatto["n"] = 1
         if fatto:
             return redirect(url_for("regole_inizio", _anchor=f"r-{zona}-{f['n'] or fatto.get('n', '')}"))
         session["modulo"] = f  # non si riscrive tutto da capo
@@ -346,7 +367,7 @@ def crea_app(cartella=None):
     @serve_firewall
     def regola_libera(zona=None):
         zona = zona_scelta(zona)
-        f = {"testo": " ".join(request.form.get("testo", "").split())[:1000], "n": request.form.get("n", "")}
+        f = {"testo": " ".join(request.form.get("testo", "").split())[:1000], "n": request.form.get("n", ""), "cima": request.form.get("cima", "")}
         return scrivi_regola(zona, f, ["rule", f["testo"]])
 
     @app.route("/regole/<zona>/porte", methods=["GET", "POST"])
@@ -697,6 +718,28 @@ def crea_app(cartella=None):
         abort(404)
 
     # ---------- BlueView ----------
+    def mia_origine():
+        """L'origine di questa pagina come la vede il browser (dietro un proxy https: FIREWEBBO_HTTPS=1)."""
+        return ("https" if os.environ.get("FIREWEBBO_HTTPS") == "1" else request.scheme) + "://" + request.host
+
+    @app.get("/blueview/blocca")
+    @serve_firewall
+    def blueview_blocca():
+        """Proposta di blocco arrivata da BlueView (dalla cornice): si sceglie cosa bloccare e in quale catena, poi si apre
+        l'editor della regola di quella catena già compilato, da correggere e salvare. Qui non si scrive niente."""
+        p = regole.proposta_blocco(request.args)
+        if not p:
+            flash("Proposta di blocco non valida.", "male")
+            return redirect(url_for("blueview"))
+        d = leggi(list=["list"])
+        scelte = regole.scelte_blocco(p, set(d["zone"]) or set(ZONE_VALIDE))
+        scelta = next((x for x in scelte if x["id"] == request.args.get("scelta")), None)
+        if scelta:
+            session["modulo"] = {**scelta["modulo"], "n": "", "cima": "1"}
+            da, a = regole.separa(scelta["zona"])
+            return redirect(url_for("regola_nuova", da=da, a=a, come="testo" if "testo" in scelta["modulo"] else None))
+        return render_template("blocca.html", pagina="blueview", d=d, p=p, scelte=scelte)
+
     @app.route("/blueview", methods=["GET", "POST"])
     def blueview():
         """BlueView in una cornice: resta un programma a parte, con il suo accesso."""
@@ -705,19 +748,35 @@ def crea_app(cartella=None):
             return redirect(url_for("firewall_collegati"))
         if request.method == "POST":
             dove = request.form.get("indirizzo", "").strip()[:200]
+            bid = request.form.get("blueview_id", "").strip()[:32]
             if dove and not BLUEVIEW.fullmatch(dove):
-                flash("Indirizzo non valido: copialo dal browser, per esempio http://127.0.0.1:8080/", "male")
+                flash("Indirizzo non valido: copialo dal browser, per esempio https://blueview.example.it/", "male")
+            elif bid and not BLUEVIEW_ID.fullmatch(bid):
+                flash("Id non valido: è l'id del firewall in firewalls.json di BlueView (lettere, numeri, - e _)", "male")
+            elif bid and not dove.startswith("https://"):
+                flash("L'accesso senza password vuole BlueView in https", "male")
             else:
-                db.scrivi("UPDATE firewall SET blueview=? WHERE id=?", dove, fw["id"])
-                db.registra(g.utente["nome"], fw["nome"], "Indirizzo di BlueView", dove or "tolto")
+                chiave = fw["blueview_chiave"] if bid and fw["blueview_chiave"] else (secrets.token_urlsafe(32) if bid else "")
+                if request.form.get("nuova_chiave") and bid:
+                    chiave = secrets.token_urlsafe(32)
+                db.scrivi("UPDATE firewall SET blueview=?, blueview_id=?, blueview_chiave=? WHERE id=?",
+                          dove, bid if dove else "", chiave if dove else "", fw["id"])
+                db.registra(g.utente["nome"], fw["nome"], "Indirizzo di BlueView",
+                            (dove + (f" (accesso senza password come {bid})" if bid else "")) if dove else "tolto")
             return redirect(url_for("blueview"))
-        altrove = False
+        altrove, sorgente, origine = False, fw["blueview"], ""
         if fw["blueview"]:
             g.cornice = BLUEVIEW.fullmatch(fw["blueview"])[1]
-            # Il browser dà a BlueView il suo cookie solo se ha lo stesso nome e lo stesso protocollo di Firewebbo
-            qui, sua = urlsplit(request.host_url), urlsplit(g.cornice)
-            altrove = (qui.scheme, qui.hostname) != (sua.scheme, sua.hostname)
-        return render_template("blueview.html", pagina="blueview", altrove=altrove)
+            if fw["blueview_id"] and fw["blueview_chiave"]:
+                # accesso senza password: biglietto firmato, nuovo a ogni apertura della pagina
+                origine = mia_origine()
+                sorgente = g.cornice + "/embed?t=" + biglietto_blueview(fw["blueview_chiave"], fw["blueview_id"], g.utente["nome"],
+                                                                        origine=origine)
+            else:
+                # Il browser dà a BlueView il suo cookie solo se ha lo stesso nome e lo stesso protocollo di Firewebbo
+                qui, sua = urlsplit(request.host_url), urlsplit(g.cornice)
+                altrove = (qui.scheme, qui.hostname) != (sua.scheme, sua.hostname)
+        return render_template("blueview.html", pagina="blueview", altrove=altrove, sorgente=sorgente, origine=origine)
 
     # ---------- account ----------
     @app.route("/account", methods=["GET", "POST"])

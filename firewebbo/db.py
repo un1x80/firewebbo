@@ -31,11 +31,13 @@ def crea(percorso):
     con = apri(percorso)
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
-    try:  # colonna arrivata dopo: indirizzo della pagina di BlueView di questo firewall
-        con.execute("ALTER TABLE firewall ADD COLUMN blueview TEXT NOT NULL DEFAULT ''")
-    except sqlite3.OperationalError as e:
-        if "duplicate column" not in str(e):
-            raise
+    # colonne arrivate dopo: indirizzo di BlueView, id del firewall in BlueView e chiave condivisa (accesso senza password)
+    for col in ("blueview", "blueview_id", "blueview_chiave"):
+        try:
+            con.execute(f"ALTER TABLE firewall ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e):
+                raise
     con.commit()
     con.close()
 

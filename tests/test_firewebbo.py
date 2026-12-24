@@ -43,6 +43,33 @@ class Lettura(unittest.TestCase):
             self.assertIsNone(HOST.fullmatch(no), no)
 
 
+class BloccoDaBlueView(unittest.TestCase):
+    def test_dati_controllati(self):
+        self.assertIsNone(regole.proposta_blocco({"what": "ip", "remote": "1.2.3.4; reboot"}))
+        self.assertIsNone(regole.proposta_blocco({"what": "rm", "remote": "1.2.3.4"}))
+        self.assertIsNone(regole.proposta_blocco({"what": "connection", "remote": "1.2.3.4"}))        # manca il dispositivo
+        p = regole.proposta_blocco({"what": "connection", "remote": "203.0.113.9", "host": "10.0.0.5", "port": "99999",
+                                    "proto": "icmp", "chain": "lan2xyz", "remote_name": 'x" ; drop', "dir": "out"})
+        self.assertEqual((p["port"], p["proto"], p["chain"], p["remote_name"]), ("", "", "", "x  drop"))
+
+    def test_scelte(self):
+        tutte = {"lan2wan", "wan2lan", "wan2fw", "lan2fw"}
+        p = regole.proposta_blocco({"what": "connection", "remote": "203.0.113.9", "host": "10.0.0.5", "port": "22",
+                                    "proto": "tcp", "chain": "lan2wan", "dir": "out"})
+        s = {x["id"]: x for x in regole.scelte_blocco(p, tutte)}
+        self.assertEqual(regole.scelte_blocco(p, tutte)[0]["id"], "connection-lan2wan")            # prima quella chiesta
+        self.assertEqual((s["connection-lan2wan"]["modulo"]["da"], s["connection-lan2wan"]["modulo"]["a"]), ("10.0.0.5", "203.0.113.9"))
+        self.assertEqual(s["ip-lan2wan"]["modulo"]["testo"], 'ip daddr 203.0.113.9 counter drop comment "BlueView blocco 203.0.113.9"')
+        self.assertEqual(set(s), {"connection-lan2wan", "ip-lan2wan", "host-lan2wan"})            # solo la catena vista
+        # dal Globo: IP pubblico diretto al firewall -> wan2fw, sorgente
+        p = regole.proposta_blocco({"what": "ip", "remote": "198.51.100.7", "chains": "wan2fw,bogus2x"})
+        s = regole.scelte_blocco(p, tutte)
+        self.assertEqual([(x["zona"], x["modulo"]["testo"].split()[1]) for x in s], [("wan2fw", "saddr")])
+        p = regole.proposta_blocco({"what": "ip", "remote": "2001:db8::1"})                       # catena sconosciuta
+        self.assertEqual([x["zona"] for x in regole.scelte_blocco(p, tutte)], ["wan2fw", "wan2lan", "lan2wan"])
+        self.assertTrue(regole.scelte_blocco(p, tutte)[0]["modulo"]["testo"].startswith("ip6 saddr"))
+
+
 class Pagine(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -403,6 +430,49 @@ class Pagine(unittest.TestCase):
         self.assertIn("continua a chiedere", self.pagina("/blueview"))
         self.manda("/blueview", indirizzo="")
         self.assertIn("Collega BlueView", self.pagina("/blueview"))
+
+    def test_blueview_senza_password(self):
+        import json, base64, hmac
+        from firewebbo import biglietto_blueview
+        self.assertIn("vuole BlueView in https", self.manda("/blueview", indirizzo="http://bv.example/", blueview_id="fw1").get_data(as_text=True))
+        self.assertIn("Id non valido", self.manda("/blueview", indirizzo="https://bv.example/", blueview_id="x y").get_data(as_text=True))
+        self.manda("/blueview", indirizzo="https://bv.example/", blueview_id="fw-1")
+        with self.app.app_context():
+            from firewebbo import db as D
+            chiave = D.riga("SELECT blueview_chiave FROM firewall LIMIT 1")["blueview_chiave"]
+        self.assertGreaterEqual(len(chiave), 40)
+        r = self.c.get("/blueview"); p = r.get_data(as_text=True)
+        self.assertTrue(r.headers["Content-Security-Policy"].endswith("; frame-src https://bv.example"))
+        self.assertIn('src="https://bv.example/embed?t=', p)
+        self.assertIn("FW_1_EMBED=" + chiave, p)
+        self.assertIn('"embed_key_env": "FW_1_EMBED"', p)
+        # il biglietto: firma HMAC con la chiave, kid = id, 60 secondi, sola lettura per un firewall
+        t = p.split('/embed?t=')[1].split('"')[0]
+        testa, corpo, firma = t.split(".")
+        dec = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+        self.assertEqual(json.loads(dec(testa))["kid"], "fw-1")
+        c = json.loads(dec(corpo)); self.assertEqual((c["fw"], c["exp"] - c["iat"]), ("fw-1", 60))
+        self.assertEqual(dec(firma), hmac.new(chiave.encode(), f"{testa}.{corpo}".encode(), "sha256").digest())
+        self.assertNotEqual(t, biglietto_blueview(chiave, "fw-1", "x"))           # un biglietto nuovo ogni volta
+        self.manda("/blueview", indirizzo="https://bv.example/", blueview_id="fw-1", nuova_chiave="1")
+        with self.app.app_context():
+            self.assertNotEqual(D.riga("SELECT blueview_chiave FROM firewall LIMIT 1")["blueview_chiave"], chiave)
+        self.manda("/blueview", indirizzo="")
+        with self.app.app_context():
+            self.assertEqual(D.riga("SELECT blueview_chiave FROM firewall LIMIT 1")["blueview_chiave"], "")
+
+    def test_blocco_da_blueview(self):
+        q = "what=ip&remote=198.51.100.7&chains=wan2fw"
+        self.assertIn("Blocca 198.51.100.7 in wan2fw", self.pagina("/blueview/blocca?" + q))
+        p = self.pagina("/blueview/blocca?" + q + "&scelta=ip-wan2fw")                     # editor della catena, compilato
+        self.assertIn("ip saddr 198.51.100.7 counter drop", p)
+        self.assertIn('name="cima" value="1" checked', p)
+        self.assertNotIn("198.51.100.7", self.file("wan2fw"))                                 # niente scritto finora
+        self.manda("/regole/libera", zona_da="wan", zona_a="fw", cima="1",
+                   testo='ip saddr 198.51.100.7 counter drop comment "BlueView blocco 198.51.100.7"')
+        prima = next(l for l in self.file("wan2fw").splitlines() if "rule" in l and "NFT" in l)
+        self.assertIn("198.51.100.7", prima)                                                  # in cima alla catena
+        self.assertIn("Proposta di blocco non valida", self.pagina("/blueview/blocca?what=ip&remote=x"))
 
     def test_firewall_collegati(self):
         self.assertIn("indirizzo valido", self.manda("/firewall/aggiungi", nome="X", host="-oProxyCommand=touch").get_data(as_text=True))

@@ -2,16 +2,28 @@
 {% from '_pezzi.html' import csrf_campo, icona with context %}
 {% block titolo %}BlueView{% endblock %}
 {% macro modulo(testo) %}<form class="dentro" method="post" action="{{ url_for('blueview') }}">{{ csrf_campo() }}
-  <label>Indirizzo per {{ fw.nome }}<input class="mono" name="indirizzo" value="{{ fw.blueview }}" placeholder="http://127.0.0.1:8080/#/firewall/live" maxlength="200"></label>
-  <p class="nota">Apri BlueView sulla pagina di questo firewall e copia l'indirizzo dal browser. Usa quello di flowviz (porta 8080): l'ingresso HTTPS di BlueView non si lascia aprire dentro altre pagine.</p>
+  <label>Indirizzo di BlueView per {{ fw.nome }}<input class="mono" name="indirizzo" value="{{ fw.blueview }}" placeholder="https://blueview.example.it/" maxlength="200"></label>
+  <label>Id del firewall in BlueView <span class="nota">(facoltativo: accesso senza password)</span><input class="mono" name="blueview_id" value="{{ fw.blueview_id }}" placeholder="fwallo" maxlength="32"></label>
+  <p class="nota">Con l'id, Firewebbo apre BlueView senza chiedere la password: in sola lettura e solo su questo firewall.
+    Serve BlueView in https. Senza l'id BlueView chiede il suo accesso.</p>
+  {% if fw.blueview_chiave %}<label class="spunta"><input type="checkbox" name="nuova_chiave" value="1"> Genera una chiave nuova (quella vecchia smette di valere)</label>{% endif %}
   <div><button>{{ testo }}</button></div></form>{% endmacro %}
+{% macro istruzioni() %}<div class="nota">
+  <p><b>Da fare una volta su BlueView</b> (poi <code>docker compose up -d --force-recreate flowviz caddy</code>):</p>
+  <p>nel file <code>.env</code></p>
+  <pre class="mono">{{ fw.blueview_id | upper | replace('-', '_') }}_EMBED={{ fw.blueview_chiave }}
+BLUEVIEW_FRAME_ORIGINS={{ origine }}</pre>
+  <p>in <code>firewalls.json</code>, nella voce <code>"id": "{{ fw.blueview_id }}"</code></p>
+  <pre class="mono">"embed_key_env": "{{ fw.blueview_id | upper | replace('-', '_') }}_EMBED"</pre>
+  <p>Se più applicazioni o più Firewebbo mostrano BlueView, in <code>BLUEVIEW_FRAME_ORIGINS</code> vanno tutti i loro indirizzi, separati da spazi.
+    La chiave è un segreto come una password: chi la conosce vede questo firewall in BlueView.</p></div>{% endmacro %}
 {% block tipo_main %}{% if fw.blueview %} class="piena"{% endif %}{% endblock %}
 {% block contenuto %}
 {% if fw.blueview %}
-<div class="sopra-cornice"><span class="nota">{% if altrove %}<b>Se BlueView continua a chiedere la password</b>, apri Firewebbo con lo stesso indirizzo di BlueView: cambia solo la porta.{% else %}BlueView ha il suo accesso, separato da Firewebbo.{% endif %}</span>
+<div class="sopra-cornice"><span class="nota">{% if sorgente != fw.blueview %}BlueView in sola lettura, solo per questo firewall.{% elif altrove %}<b>Se BlueView continua a chiedere la password</b>, apri Firewebbo con lo stesso indirizzo di BlueView, oppure indica l'id del firewall in BlueView.{% else %}BlueView ha il suo accesso, separato da Firewebbo.{% endif %}</span>
   <a class="bottone secondario" href="{{ fw.blueview }}" target="_blank" rel="noopener noreferrer">Apri a parte</a>
-  <details class="tendina larga"><summary class="bottone secondario">Indirizzo{{ icona('giu') }}</summary><div>{{ modulo('Salva') }}</div></details></div>
-<iframe class="cornice" src="{{ fw.blueview }}" title="BlueView" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe>
+  <details class="tendina larga"><summary class="bottone secondario">Impostazioni{{ icona('giu') }}</summary><div>{{ modulo('Salva') }}{% if fw.blueview_chiave %}{{ istruzioni() }}{% endif %}</div></details></div>
+<iframe class="cornice" src="{{ sorgente }}"{% if origine %} data-blueview="{{ g.cornice }}" data-blocca="{{ url_for('blueview_blocca') }}"{% endif %} title="BlueView" allow="fullscreen" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe>
 {% else %}
 <div class="griglia"><section class="pannello largo8"><header><h2>Collega BlueView</h2></header>{{ modulo('Collega') }}</section></div>
 {% endif %}

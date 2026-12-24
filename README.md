@@ -32,7 +32,7 @@ Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https 
 |---|---|
 | `firewebbo/__init__.py` | pagine, accesso, operazioni |
 | `firewebbo/firewall.py` | collegamento SSH |
-| `/blueview` | mostra [BlueView](https://github.com/un1x80/BlueView) in una cornice. È un programma a parte: ogni firewall ha il suo indirizzo, da aprire con lo stesso nome di Firewebbo (es. `http://127.0.0.1:8080/`), o il browser non gli dà il cookie di accesso |
+| `/blueview` | mostra [BlueView](https://github.com/un1x80/BlueView) in una cornice. È un programma a parte: ogni firewall ha il suo indirizzo. Con l'**id del firewall in BlueView** Firewebbo entra senza password (biglietto firmato con una chiave condivisa, valido una volta per 60 secondi; BlueView in https, sola lettura, solo quel firewall): la pagina mostra cosa aggiungere a `.env` e `firewalls.json` di BlueView. Senza l'id BlueView chiede il suo accesso. Dalla cornice BlueView può proporre un blocco (IP, connessione, dispositivo verso internet): si apre `/blueview/blocca`: scegli cosa bloccare e la catena giusta (quella dove BlueView ha visto il traffico, es. `wan2fw` per un IP che bussa al firewall, `lan2wan` per una destinazione su internet), poi si apre l'editor della regola già compilato, con "In cima alla catena"; salvi e applichi come le altre |
 | `firewebbo/regole.py` | traduce le regole nft in campi da mostrare |
 | `firewebbo/db.py` | SQLite: utenti, firewall collegati, registro |
 | `dati/` | database, chiave SSH e segreti: **non va pubblicata** e va nei backup |

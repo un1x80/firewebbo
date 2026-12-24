@@ -21,7 +21,7 @@
                ('Amministrazione', 'firewall', (('firewall', 'Firewall collegati', 'firewall_collegati'), ('account', 'Account', 'account')))))) %}
 {% set qui = namespace(titolo=self.titolo(), schede=()) %}
 <aside class="menu">
-  <a class="marchio" href="{{ url_for('panoramica') }}"><img src="{{ url_for('static', filename='icona.svg') }}" alt="" width="26" height="26"><span>Firewebbo<small>Firewallo UI</small></span></a>
+  <a class="marchio" href="{{ url_for('panoramica') }}"><img src="{{ url_for('static', filename='icona.svg') }}" alt="" width="28" height="28"><span>Fire<b>webbo</b><small>Firewallo UI</small></span></a>
   <nav aria-label="Menù principale">
     {% for gruppo, voci in MENU %}<h2>{{ gruppo }}</h2>
     {% for testo, disegno, schede in voci %}{% set scelta_qui = pagina in schede|map(attribute=0) %}{% if scelta_qui %}{% set qui.titolo = testo %}{% set qui.schede = schede %}{% endif %}

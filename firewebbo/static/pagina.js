@@ -90,3 +90,15 @@ document.querySelectorAll("tr[data-n]").forEach((r) => {
     b.form.requestSubmit(b);
   });
 });
+
+// BlueView nella cornice propone un blocco (messaggio blueview:block): si apre la pagina di Firewebbo che lo mostra.
+// Solo dalla cornice e dall'indirizzo di BlueView; i campi li ricontrolla il server, e la regola la conferma chi guarda.
+const cornice = document.querySelector("iframe[data-blueview]");
+if (cornice) addEventListener("message", (e) => {
+  const m = e.data;
+  if (e.origin !== cornice.dataset.blueview || e.source !== cornice.contentWindow || !m || m.type !== "blueview:block") return;
+  const q = new URLSearchParams();
+  for (const k of ["what", "remote", "host", "remote_name", "host_name", "country", "port", "proto", "chain", "chains", "dir"])
+    if (typeof m[k] === "string" && m[k]) q.set(k, m[k].slice(0, 100));
+  location.href = cornice.dataset.blocca + "?" + q;
+});
