@@ -12,7 +12,8 @@
 <body>
 {% set MENU = (
   ('Monitoraggio', (('Centro di controllo', 'panoramica', (('panoramica', 'Centro di controllo', 'panoramica'),)),
-                    ('Log e rapporti', 'log', (('log', 'Log del firewall', 'log'), ('attive', 'Regole caricate', 'attive'), ('registro', 'Operazioni', 'registro'))))),
+                    ('Log e rapporti', 'log', (('log', 'Log del firewall', 'log'), ('attive', 'Regole caricate', 'attive'), ('registro', 'Operazioni', 'registro'))),
+                    ('BlueView', 'blueview', (('blueview', 'BlueView', 'blueview'),)))),
   ('Protezione', (('Regole e NAT', 'regole', (('regole', 'Regole firewall', 'regole_inizio'), ('nat', 'Regole NAT', 'nat'))),
                   ('Blocco siti e app', 'dpi', (('dpi', 'Blocco siti e app', 'dpi'),)))),
   ('Configurazione', (('Rete', 'rete', (('rete', 'Interfacce e zone', 'rete'),)), ('File', 'file', (('file', 'File', 'file_inizio'),)))),
@@ -62,7 +63,7 @@
   {% endif %}
 
   {% for tipo, testo in get_flashed_messages(with_categories=true) %}<p class="avviso {{ tipo }}" role="status">{{ testo }}</p>{% endfor %}
-  <main>{% block contenuto %}{% endblock %}</main>
+  <main{% block tipo_main %}{% endblock %}>{% block contenuto %}{% endblock %}</main>
 </div>
 </body>
 </html>

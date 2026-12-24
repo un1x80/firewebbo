@@ -2,9 +2,10 @@
 import base64
 import hmac
 import os
+import re
 import secrets
 import time
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from pathlib import Path
@@ -39,6 +40,10 @@ def prepara_cartella(cartella):
     db.crea(cartella / "firewebbo.db")
     firewall.crea_chiave(cartella)
     return segreto.read_text()
+
+
+# http(s)://nome-o-ip[:porta][/pagina]: finisce nella Content-Security-Policy, quindi niente spazi, virgole o punti e virgola
+BLUEVIEW = re.compile(r"(https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?)(?:/[A-Za-z0-9/_.%#?&=~-]*)?")
 
 
 def crea_app(cartella=None):
@@ -83,6 +88,8 @@ def crea_app(cartella=None):
     def intestazioni(r):
         r.headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; object-src 'none'; "
                                                 "frame-ancestors 'none'; form-action 'self'; base-uri 'none'")
+        if g.get("cornice"):
+            r.headers["Content-Security-Policy"] += f"; frame-src {g.cornice}"
         r.headers["X-Content-Type-Options"] = "nosniff"
         r.headers["Referrer-Policy"] = "no-referrer"
         if request.endpoint != "static":
@@ -688,6 +695,29 @@ def crea_app(cartella=None):
             db.registra(g.utente["nome"], fw["nome"], "Firewall scollegato", "le sue regole non cambiano")
             return redirect(url_for("firewall_collegati"))
         abort(404)
+
+    # ---------- BlueView ----------
+    @app.route("/blueview", methods=["GET", "POST"])
+    def blueview():
+        """BlueView in una cornice: resta un programma a parte, con il suo accesso."""
+        fw = attuale()
+        if not fw:
+            return redirect(url_for("firewall_collegati"))
+        if request.method == "POST":
+            dove = request.form.get("indirizzo", "").strip()[:200]
+            if dove and not BLUEVIEW.fullmatch(dove):
+                flash("Indirizzo non valido: copialo dal browser, per esempio http://127.0.0.1:8080/", "male")
+            else:
+                db.scrivi("UPDATE firewall SET blueview=? WHERE id=?", dove, fw["id"])
+                db.registra(g.utente["nome"], fw["nome"], "Indirizzo di BlueView", dove or "tolto")
+            return redirect(url_for("blueview"))
+        altrove = False
+        if fw["blueview"]:
+            g.cornice = BLUEVIEW.fullmatch(fw["blueview"])[1]
+            # Il browser dà a BlueView il suo cookie solo se ha lo stesso nome e lo stesso protocollo di Firewebbo
+            qui, sua = urlsplit(request.host_url), urlsplit(g.cornice)
+            altrove = (qui.scheme, qui.hostname) != (sua.scheme, sua.hostname)
+        return render_template("blueview.html", pagina="blueview", altrove=altrove)
 
     # ---------- account ----------
     @app.route("/account", methods=["GET", "POST"])

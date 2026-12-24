@@ -387,6 +387,23 @@ class Pagine(unittest.TestCase):
         self.assertNotIn("<script>alert", p)
         self.assertIn("&lt;script&gt;alert", p)
 
+    def test_blueview(self):
+        self.assertIn("Collega BlueView", self.pagina("/blueview"))
+        for no in ("javascript:alert(1)", "http://x; script-src *", "http://a@b/", 'http://x/"', "x"):
+            self.assertIn("Indirizzo non valido", self.manda("/blueview", indirizzo=no).get_data(as_text=True), no)
+        self.manda("/blueview", indirizzo="http://localhost:8080/#/fw/live")
+        r = self.c.get("/blueview")
+        self.assertIn("; frame-src http://localhost:8080", r.headers["Content-Security-Policy"])
+        self.assertTrue(r.headers["Content-Security-Policy"].endswith("http://localhost:8080"))
+        p = r.get_data(as_text=True)
+        self.assertIn('src="http://localhost:8080/#/fw/live"', p)
+        self.assertNotIn("continua a chiedere", p)
+        self.assertNotIn("frame-src", self.c.get("/").headers["Content-Security-Policy"])
+        self.manda("/blueview", indirizzo="https://altro.example/")
+        self.assertIn("continua a chiedere", self.pagina("/blueview"))
+        self.manda("/blueview", indirizzo="")
+        self.assertIn("Collega BlueView", self.pagina("/blueview"))
+
     def test_firewall_collegati(self):
         self.assertIn("indirizzo valido", self.manda("/firewall/aggiungi", nome="X", host="-oProxyCommand=touch").get_data(as_text=True))
         self.manda("/firewall/aggiungi", nome="Secondo", host="10.0.0.2", porta="2222")

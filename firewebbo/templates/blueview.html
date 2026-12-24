@@ -1,0 +1,18 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo, icona with context %}
+{% block titolo %}BlueView{% endblock %}
+{% macro modulo(testo) %}<form class="dentro" method="post" action="{{ url_for('blueview') }}">{{ csrf_campo() }}
+  <label>Indirizzo per {{ fw.nome }}<input class="mono" name="indirizzo" value="{{ fw.blueview }}" placeholder="http://127.0.0.1:8080/#/firewall/live" maxlength="200"></label>
+  <p class="nota">Apri BlueView sulla pagina di questo firewall e copia l'indirizzo dal browser. Usa quello di flowviz (porta 8080): l'ingresso HTTPS di BlueView non si lascia aprire dentro altre pagine.</p>
+  <div><button>{{ testo }}</button></div></form>{% endmacro %}
+{% block tipo_main %}{% if fw.blueview %} class="piena"{% endif %}{% endblock %}
+{% block contenuto %}
+{% if fw.blueview %}
+<div class="sopra-cornice"><span class="nota">{% if altrove %}<b>Se BlueView continua a chiedere la password</b>, apri Firewebbo con lo stesso indirizzo di BlueView: cambia solo la porta.{% else %}BlueView ha il suo accesso, separato da Firewebbo.{% endif %}</span>
+  <a class="bottone secondario" href="{{ fw.blueview }}" target="_blank" rel="noopener noreferrer">Apri a parte</a>
+  <details class="tendina larga"><summary class="bottone secondario">Indirizzo{{ icona('giu') }}</summary><div>{{ modulo('Salva') }}</div></details></div>
+<iframe class="cornice" src="{{ fw.blueview }}" title="BlueView" allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe>
+{% else %}
+<div class="griglia"><section class="pannello largo8"><header><h2>Collega BlueView</h2></header>{{ modulo('Collega') }}</section></div>
+{% endif %}
+{% endblock %}

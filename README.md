@@ -32,6 +32,7 @@ Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https 
 |---|---|
 | `firewebbo/__init__.py` | pagine, accesso, operazioni |
 | `firewebbo/firewall.py` | collegamento SSH |
+| `/blueview` | mostra [BlueView](https://github.com/un1x80/BlueView) in una cornice. È un programma a parte: ogni firewall ha il suo indirizzo, da aprire con lo stesso nome di Firewebbo (es. `http://127.0.0.1:8080/`), o il browser non gli dà il cookie di accesso |
 | `firewebbo/regole.py` | traduce le regole nft in campi da mostrare |
 | `firewebbo/db.py` | SQLite: utenti, firewall collegati, registro |
 | `dati/` | database, chiave SSH e segreti: **non va pubblicata** e va nei backup |
