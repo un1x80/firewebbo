@@ -433,6 +433,49 @@ class Pagine(unittest.TestCase):
         self.manda("/dos")                                                                    # tutto spento
         self.assertNotIn("dos_", self.applica())
 
+    def test_ips(self):
+        p = self.pagina("/ips")
+        if "do_ips" not in (self.d / "usr/sbin/firewallo-ctl").read_text():                  # Firewallo senza il comando ips
+            self.assertIn("non ha ancora l'IPS", p)
+            return
+        self.assertEqual(self.c.get("/ips?periodo=1m").status_code, 404)
+        self.assertEqual(self.manda("/ips/boh").status_code, 404)
+        for azione, campi in (("modo", {"modo": "update"}), ("zone", {"zona": "fw2fw"}), ("zone", {"zona": "lan2wan off"}), ("ignora", {"sid": "1 --x"})):
+            self.assertEqual(self.manda(f"/ips/{azione}", **campi).status_code, 400, azione)
+        self.assertIn("ET SCAN &lt;b&gt;Prova&lt;/b&gt; dubbia", p)                           # testo da fuori: mai HTML
+        self.assertIn("Bloccato 1 su 2", p)
+        self.assertIn("203.0.113.8 → 10.40.40.10:80 TCP", p)
+        if "Sul firewall mancano i programmi" in p:                                          # su questo PC non c'è Suricata
+            return
+        self.assertIn("Mancano le firme", p)
+        self.assertRegex(p, r'value="alert" disabled')
+        self.assertIn("Firme aggiornate", self.manda("/ips/firme").get_data(as_text=True))
+        conf = self.d / "etc/firewallo/firewallo.conf"
+        # da spento le zone si salvano, ma non c'è niente da applicare
+        p = self.manda("/ips/zone", zona=["wan2dmz", "lan2fw"]).get_data(as_text=True)
+        self.assertIn('IPS_ZONES="lan2fw wan2dmz"', conf.read_text())
+        self.assertNotIn("Da applicare", p)
+        self.assertIn("Niente da cambiare", self.manda("/ips/zone", zona=["wan2dmz", "lan2fw"]).get_data(as_text=True))
+        p = self.manda("/ips/modo", modo="alert").get_data(as_text=True)
+        self.assertIn("quando premi Applica", p)
+        self.assertIn("Da applicare", p)
+        self.assertRegex(p, r'value="alert" checked')
+        a = self.applica()
+        self.assertIn('comment "IPS wan2dmz"', a)
+        self.assertNotIn("Da applicare", self.pagina("/ips"))
+        # alert -> block vale da subito
+        self.assertNotIn("quando premi Applica", self.manda("/ips/modo", modo="block").get_data(as_text=True))
+        self.assertIn("drop http", (self.d / "var/lib/firewallo/ips/active/ips.rules").read_text())
+        p = self.manda("/ips/ignora", sid="2900001").get_data(as_text=True)
+        self.assertIn("Firme ignorate", p)
+        self.assertNotIn("2900001", (self.d / "var/lib/firewallo/ips/active/ips.rules").read_text())
+        self.assertNotIn("Firme ignorate", self.manda("/ips/riattiva", sid="2900001").get_data(as_text=True))
+        self.manda("/ips/zone", zona=["wan2dmz"])
+        self.manda("/ips/modo", modo="off")
+        self.manda("/ips/zone")
+        self.assertIn('IPS_ZONES=""', conf.read_text())
+        self.assertNotIn("IPS ", self.applica())
+
     def test_rete(self):
         p = self.pagina("/rete")
         self.assertIn("10.40.40.1/24", p)

@@ -18,6 +18,7 @@ from . import db, firewall, regole
 from .firewall import ErroreFirewall, Firewall, NonRaggiungibile
 
 SECONDI_PROVA = 60
+ATTESA_LUNGA = 240  # Suricata riprova tutte le firme: con l'IPS acceso ci mette anche più di un minuto
 MASSIMO = 64 * 1024  # file modificabili e backup: viaggiano come argomento di un comando
 TENTATIVI, FINESTRA = 5, 300  # accessi sbagliati dallo stesso indirizzo, in secondi
 PASSWORD_FINTA = generate_password_hash(secrets.token_hex())
@@ -181,11 +182,11 @@ def crea_app(cartella=None):
         dati["zone"] = {z["zone"]: regole.zona(z) for z in dati["list"]["zones"]} if dati.get("list") else {}
         return dati
 
-    def agisci(azione, dettaglio, *comando):
+    def agisci(azione, dettaglio, *comando, attesa=45):
         """Esegue un comando che cambia qualcosa e lo scrive nel registro, riuscito o no."""
         fw = attuale()
         try:
-            risposta = collega(fw).esegui(*comando)
+            risposta = collega(fw).esegui(*comando, attesa=attesa)
         except ErroreFirewall as e:
             db.registra(g.utente["nome"], fw["nome"], azione, f"{dettaglio} — {e}".strip(" —"), False)
             flash(str(e), "male")
@@ -200,11 +201,11 @@ def crea_app(cartella=None):
             return redirect(url_for("regole_zona", zona=dove[7:]))
         if dove == "regole":
             return redirect(url_for("regole_inizio"))
-        return redirect(url_for(dove if dove in ("nat", "dpi", "dos", "rete") else "panoramica"))
+        return redirect(url_for(dove if dove in ("nat", "dpi", "dos", "ips", "rete") else "panoramica"))
 
-    def cambia(azione, dettaglio, *comando, fatto=None):
+    def cambia(azione, dettaglio, *comando, fatto=None, attesa=45):
         """Come agisci, per i comandi che scrivono nei file: la modifica va poi applicata."""
-        risposta = agisci(azione, dettaglio, *comando)
+        risposta = agisci(azione, dettaglio, *comando, attesa=attesa)
         if risposta:
             db.scrivi("UPDATE firewall SET da_applicare=1 WHERE id=?", attuale()["id"])
             flash(fatto or "Modifica scritta. Non è ancora attiva: premi Applica.", "bene")
@@ -587,7 +588,7 @@ def crea_app(cartella=None):
             cambia("Traffico non più mandato a Suricata", nome, "dpi", "del", nome)
         elif azione in ("blocca", "sblocca"):
             if agisci("Servizio bloccato" if azione == "blocca" else "Servizio sbloccato", nome,
-                      "dpi", "block" if azione == "blocca" else "unblock", nome):
+                      "dpi", "block" if azione == "blocca" else "unblock", nome, attesa=ATTESA_LUNGA):
                 flash(f"{nome} {'bloccato' if azione == 'blocca' else 'sbloccato'}: vale da subito.", "bene")
         else:
             abort(404)
@@ -621,6 +622,65 @@ def crea_app(cartella=None):
         elif not cambia("Protezione DoS cambiata", " ".join(nuovi), "dos", "set", *nuovi):
             session["modulo"] = f
         return redirect(url_for("dos"))
+
+    # ---------- IPS ----------
+    @app.get("/ips")
+    @serve_firewall
+    def ips():
+        periodo = request.args.get("periodo", "1d")
+        if periodo not in ("1h", "1d", "1w"):
+            abort(404)
+        d = leggi(ips=["ips"], avvisi=["ips", "alerts", periodo])
+        return render_template("ips.html", pagina="ips", d=d, periodo=periodo, PERIODI={k: v for k, v in regole.PERIODI.items() if k != "1m"},
+                               MODI=regole.MODI_IPS, da_caricare=bool(d["ips"]) and regole.ips_da_caricare(d["ips"]))
+
+    def ips_fatto(testo):
+        """Dopo un cambio: serve Applica solo se le zone scelte non sono quelle che il firewall acceso controlla."""
+        try:
+            serve = regole.ips_da_caricare(collega(attuale()).esegui("ips"))
+        except ErroreFirewall:
+            serve = True
+        if serve:
+            db.scrivi("UPDATE firewall SET da_applicare=1 WHERE id=?", attuale()["id"])
+        flash(testo + (" Le zone controllate cambiano quando premi Applica." if serve else ""), "bene")
+
+    @app.post("/ips/<azione>")
+    @serve_firewall
+    def ips_azione(azione):
+        if azione == "modo":
+            modo = request.form.get("modo")
+            if modo not in regole.MODI_IPS:
+                abort(400)
+            if agisci("Modo dell'IPS cambiato", regole.MODI_IPS[modo][0], "ips", modo, attesa=ATTESA_LUNGA):
+                ips_fatto(f"IPS: {regole.MODI_IPS[modo][0].lower()}.")
+        elif azione == "firme":
+            if agisci("Firme dell'IPS aggiornate", "", "ips", "update", attesa=ATTESA_LUNGA):
+                flash("Firme aggiornate.", "bene")
+        elif azione == "zone":
+            try:
+                prima = set(collega(attuale()).esegui("ips")["zones"])
+            except ErroreFirewall as e:
+                flash(str(e), "male")
+                return redirect(url_for("ips"))
+            scelte = set(request.form.getlist("zona"))
+            if not scelte <= ZONE_VALIDE - {"fw2fw"}:
+                abort(400)
+            fatte = [agisci("Zone dell'IPS cambiate", f"{' '.join(zone)}: {testo}", "ips", "zone", *zone, come)
+                     for zone, come, testo in ((sorted(scelte - prima), "on", "accese"), (sorted(prima - scelte), "off", "spente")) if zone]
+            if not fatte:
+                flash("Niente da cambiare.", "bene")
+            elif any(fatte):
+                ips_fatto("Zone salvate.")
+        elif azione in ("ignora", "riattiva"):
+            sid = request.form.get("sid", "")
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", sid):
+                abort(400)
+            if agisci("Firma ignorata" if azione == "ignora" else "Firma riattivata", sid,
+                      "ips", "ignore" if azione == "ignora" else "unignore", sid, attesa=ATTESA_LUNGA):
+                flash(f"Firma {sid} {'ignorata' if azione == 'ignora' else 'di nuovo in uso'}: vale da subito.", "bene")
+        else:
+            abort(404)
+        return redirect(url_for("ips"))
 
     # ---------- interfacce e reti ----------
     @app.get("/rete")
@@ -730,7 +790,7 @@ def crea_app(cartella=None):
         elif len(dati) > MASSIMO:
             flash("Il backup è troppo grande per Firewebbo: ripristinalo dal menù di Firewallo.", "male")
         else:
-            cambia("Backup ripristinato", (arrivato.filename or "")[:80], "import", "base64:" + base64.b64encode(dati).decode(),
+            cambia("Backup ripristinato", (arrivato.filename or "")[:80], "import", "base64:" + base64.b64encode(dati).decode(), attesa=ATTESA_LUNGA,
                    fatto="Configurazione ripristinata nei file. Non è ancora attiva: premi Applica.")
         return redirect(url_for("backup"))
 
@@ -777,7 +837,7 @@ def crea_app(cartella=None):
     @app.post("/versioni/<int:n>/ripristina")
     @serve_firewall
     def versione_ripristina(n):
-        cambia("Versione ripristinata", f"versione {n}", "version", "restore", n,
+        cambia("Versione ripristinata", f"versione {n}", "version", "restore", n, attesa=ATTESA_LUNGA,
                fatto=f"Rimessi i file della versione {n}; quelli di prima restano tra le versioni. "
                      "Le regole non sono ancora attive: premi Applica.")
         return redirect(url_for("versioni"))

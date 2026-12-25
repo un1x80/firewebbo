@@ -33,6 +33,16 @@ echo "\$t fw kernel: lan2wan : tv IN=ens18 OUT=ens19 SRC=10.0.0.66 DST=142.250.1
 echo "\$t fw kernel: NAT POSTROUTING 10.0.0.0/24 ifout ens19: IN= OUT=ens19 SRC=10.0.0.\$i DST=93.184.216.34 LEN=60 PROTO=TCP SPT=5\${i}00 DPT=443"
 echo "\$t fw kernel: INPUT_DROP : IN=ens19 OUT= SRC=203.0.113.\$i DST=198.51.100.2 LEN=40 PROTO=TCP SPT=4\${i}00 DPT=23"; done
 A
+cat > "$D/bin/suricata-update" <<A
+#!/bin/bash
+#Firme finte: la demo non scarica niente
+while [ \$# -gt 0 ]; do [ "\$1" != -o ] || o=\$2; shift; done
+f() { echo "alert http any any -> \\\$HOME_NET any (msg:\"\$1\"; flow:established,to_server; http.uri; content:\"\$2\"; classtype:trojan-activity; sid:\$3; rev:1; metadata:confidence \$4, signature_severity Major;)"; }
+{ f "ET EXPLOIT Prova grave" /grave 2900001 High; f "ET SCAN Prova dubbia" /dubbia 2900002 Low; } > "\$o/suricata.rules"
+echo 'config classification: trojan-activity,A Network Trojan was detected,1' > "\$o/classification.config"
+A
+avviso() { echo "{\"timestamp\":\"$(date -d "$1 minutes ago" +%FT%T.000000%z)\",\"event_type\":\"alert\",\"src_ip\":\"$2\",\"dest_ip\":\"10.40.40.10\",\"dest_port\":80,\"proto\":\"TCP\",\"alert\":{\"action\":\"$3\",\"signature_id\":$4,\"signature\":\"$5\",\"category\":\"A Network Trojan was detected\",\"severity\":$6}}"; }
+{ avviso 30 203.0.113.7 allowed 2900001 "ET EXPLOIT Prova grave" 1; avviso 20 203.0.113.7 blocked 2900001 "ET EXPLOIT Prova grave" 1; avviso 10 203.0.113.8 allowed 2900002 "ET SCAN <b>Prova</b> dubbia" 2; } > "$D/var/log/firewallo/suricata/eve.json"
 cat > "$D/bin/ssh" <<A
 #!/bin/bash
 [ ! -e "$D/spento" ] || { echo "ssh: connect to host demo port 22: Connection timed out" >&2; exit 255; }

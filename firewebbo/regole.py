@@ -241,6 +241,17 @@ def limiti_dos(dati):
         for tipo, (nome, spiega, per_origine, per_destinazione) in DOS.items()]
 
 
+# ---------- IPS ----------
+MODI_IPS = {"off": ("Spento", "Nessun controllo."),
+            "alert": ("Segnala", "Scrive gli attacchi negli avvisi e lascia passare tutto. Parti da qui per qualche giorno."),
+            "block": ("Blocca", "Ferma gli attacchi delle firme gravi e affidabili, gli altri li segnala soltanto.")}
+
+
+def ips_da_caricare(ips):
+    """Le zone scelte sono diverse da quelle che il firewall acceso controlla?"""
+    return set(ips["zones"] if ips["mode"] != "off" else []) != set(ips["loaded"])
+
+
 # ---------- blocchi proposti da BlueView ----------
 _PORTA = re.compile(r"[0-9]{1,5}")
 _PROTO = {"tcp", "udp"}
