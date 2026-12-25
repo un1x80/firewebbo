@@ -295,3 +295,21 @@ def scelte_blocco(p, presenti):
         m = s["modulo"]
         s["anteprima"] = m.get("testo") or f'{m["proto"]} dport {m["porta"]} from {m["da"]} to {m["a"]} {m["azione"]} ({m["nome"]})'
     return out
+
+
+# ---------- versioni ----------
+def differenze(testo):
+    """L'uscita di "version diff" divisa per file: [{"nome", "righe": [(tipo, testo)]}], tipo = piu, meno, punto o vuoto.
+    Le intestazioni contano solo prima del primo @@: anche una riga tolta può cominciare con "--- "."""
+    elenco, dentro = [], False
+    for r in testo.splitlines():
+        if r.startswith("diff "):
+            elenco.append({"nome": r.rsplit(" ", 1)[-1].partition("/")[2], "righe": []})
+            dentro = False
+        elif not elenco or (not dentro and r.startswith(("--- ", "+++ "))):
+            continue
+        else:
+            dentro = dentro or r.startswith("@@")
+            tipo = {"+": "piu", "-": "meno", "@": "punto"}.get(r[:1], "")
+            elenco[-1]["righe"].append((tipo, r))
+    return elenco

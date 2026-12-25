@@ -33,6 +33,13 @@ class Lettura(unittest.TestCase):
         r = self.leggi("ip6 saddr fd00::/8 tcp dport { 80, 443 } counter reject")
         self.assertEqual((r["da"], r["porta"], r["azione"], r["altro"]), ("fd00::/8", "{ 80, 443 }", "reject", ""))
 
+    def test_differenze(self):
+        d = regole.differenze("diff -ruN version-1/filter/a now/filter/a\n--- version-1/filter/a\tx\n+++ now/filter/a\tx\n"
+                              "@@ -1,2 +1 @@\n uguale\n--- tolta\n+messa\ndiff -ruN version-1/b now/b\nBinary files differ")
+        self.assertEqual(d, [{"nome": "filter/a", "righe": [("punto", "@@ -1,2 +1 @@"), ("", " uguale"), ("meno", "--- tolta"), ("piu", "+messa")]},
+                             {"nome": "b", "righe": [("", "Binary files differ")]}])
+        self.assertEqual(regole.differenze(""), [])
+
     def test_scartati(self):
         riga = "2026-12-24T10:00:00 fw kernel: INPUT_DROP : IN=ens19 OUT= SRC={} DST=ff02::1 PROTO=UDP SPT=1 DPT=5678"
         s = regole.scartati("\n".join([riga.format("fe80:0000:0000:0000:0a55:31ff:fe26:7765")] * 2 + [riga.format("10.0.0.9")]))
@@ -401,6 +408,35 @@ class Pagine(unittest.TestCase):
         self.assertIn("Configurazione ripristinata", self.manda("/backup/ripristina", backup=(io.BytesIO(dati), "b.tar.gz")).get_data(as_text=True))
         self.assertEqual(self.file("lan2lan"), prima)
         self.assertIn("not a firewallo backup", self.manda("/backup/ripristina", backup=(io.BytesIO(b"x"), "b")).get_data(as_text=True))
+
+    def test_versioni(self):
+        def ultima():
+            return max(int(n) for n in re.findall(r"/versioni/(\d+)/ripristina", self.pagina("/versioni")))
+        self.manda("/versioni/salva", testo="--partenza <b>")
+        p, n = self.pagina("/versioni"), ultima()
+        self.assertIn("partenza &lt;b&gt;", p)
+        prima = self.file("lan2dmz")
+        self.manda("/regole/lan2dmz/aggiungi", proto="tcp", porta="4545")
+        p = self.pagina("/versioni")
+        self.assertIn("Modifiche non ancora in una versione", p)
+        self.assertIn("filter/lan2dmz", p)
+        p = self.pagina(f"/versioni/{n}?con=oggi")
+        self.assertRegex(p, r'<span class="piu">\+[^\n]*4545')
+        self.applica()
+        self.assertEqual(ultima(), n + 1)                                      # la fa la conferma
+        self.assertNotIn("Modifiche non ancora", self.pagina("/versioni"))
+        self.assertRegex(self.pagina(f"/versioni/{n + 1}"), r'<span class="piu">\+[^\n]*4545')
+        self.assertIn("4545", self.pagina(f"/versioni/{n + 1}?file=filter/lan2dmz"))
+        self.assertNotIn("4545", self.pagina(f"/versioni/{n}?file=filter/lan2dmz"))
+        self.assertEqual(self.c.get(f"/versioni/{n}?file=../../etc/passwd").status_code, 404)
+        p = self.manda(f"/versioni/{n}/ripristina").get_data(as_text=True)
+        self.assertIn(f"Rimessi i file della versione {n}", p)
+        self.assertIn("Modifiche scritte ma non attive", p)
+        self.assertEqual(self.file("lan2dmz"), prima)
+        self.assertIn("4545", self.attive())                                   # le regole cambiano solo con Applica
+        self.assertIn("Questa versione non c", self.pagina("/versioni/999"))
+        self.assertIn("there is no version 999", self.manda("/versioni/999/ripristina").get_data(as_text=True))
+        self.assertIn("più vecchia", self.pagina("/versioni/1"))
 
     def test_ferma_e_riavvia(self):
         self.assertIn("Fermo: tutto aperto", self.manda("/ferma/stop").get_data(as_text=True))

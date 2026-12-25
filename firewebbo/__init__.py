@@ -631,6 +631,54 @@ def crea_app(cartella=None):
                    fatto="Configurazione ripristinata nei file. Non è ancora attiva: premi Applica.")
         return redirect(url_for("backup"))
 
+    # ---------- versioni della configurazione ----------
+    # Le fa Firewallo: una a ogni conferma o avvio con file cambiati, le ultime 100. Qui si leggono e si rimettono
+    @app.get("/versioni")
+    @serve_firewall
+    def versioni():
+        return render_template("versioni.html", pagina="versioni", d=leggi(versioni=["version"]))
+
+    @app.get("/versioni/<int:n>")
+    @serve_firewall
+    def versione(n):
+        """Cosa è cambiato in una versione, cosa cambierebbe tornandoci (con=oggi) o un suo file com'era."""
+        d = leggi(versioni=["version"], file=["version", "show", n])
+        questa = prima = differenze = testo = None
+        con, nome = request.args.get("con", ""), request.args.get("file", "")
+        if d["versioni"] and d["file"]:
+            numeri = [v["n"] for v in d["versioni"]["versions"]]
+            questa = next((v for v in d["versioni"]["versions"] if v["n"] == n), None)
+            prima = max((m for m in numeri if m < n), default=None)
+            if nome and nome not in d["file"]["files"]:
+                abort(404)
+            comando = (["show", n, nome] if nome else ["diff", n] if con == "oggi" else ["diff", prima, n] if prima else None)
+            try:
+                testo = comando and collega(attuale()).esegui("version", *comando)["text"]
+            except ErroreFirewall as e:
+                flash(str(e), "male")
+            else:
+                differenze = regole.differenze(testo or "") if not nome else None
+        return render_template("versione.html", pagina="versioni", d=d, n=n, questa=questa, prima=prima, con=con, nome=nome,
+                               testo=testo, differenze=differenze)
+
+    @app.post("/versioni/salva")
+    @serve_firewall
+    def versione_salva():
+        # Un trattino all'inizio per firewallo-ctl sarebbe un'opzione
+        testo = " ".join(request.form.get("testo", "").split()).lstrip("- ")[:200]
+        r = agisci("Versione salvata", testo, "version", "save", *([testo] if testo else []))
+        if r:
+            flash(f"{r['message']} salvata.", "bene")
+        return redirect(url_for("versioni"))
+
+    @app.post("/versioni/<int:n>/ripristina")
+    @serve_firewall
+    def versione_ripristina(n):
+        cambia("Versione ripristinata", f"versione {n}", "version", "restore", n,
+               fatto=f"Rimessi i file della versione {n}; quelli di prima restano tra le versioni. "
+                     "Le regole non sono ancora attive: premi Applica.")
+        return redirect(url_for("versioni"))
+
     @app.post("/ferma/<come>")
     @serve_firewall
     def ferma(come):

@@ -21,7 +21,7 @@ o copia la cartella `dati/`, comanda il firewall**. Se la modifica dei file e il
 in quella riga scrivi `FIREWALLO_CTL_EDIT=no xargs` al posto di `xargs`: il resto continua a funzionare.
 
 Si fa tutto quello che c'è nel menù di Firewallo: regole, porte, NAT, DPI, interfacce, file di configurazione, log, backup,
-avvio e arresto. File e backup fino a 64 KB.
+versioni della configurazione (elenco, differenze, ritorno a una versione), avvio e arresto. File e backup fino a 64 KB.
 
 Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https (nginx, Caddy) e avviala con
 `FIREWEBBO_HTTPS=1`: senza https le password passano in chiaro.
