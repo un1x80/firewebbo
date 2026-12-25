@@ -15,7 +15,7 @@ printf '\nnft "add rule ip filter wan2dmz ip saddr 0.0.0.0/0 ip daddr 10.40.40.1
 printf '\n$NFT "add rule inet filter vpns2lan ip saddr 10.8.0.0/24 tcp dport 3389 counter accept comment \\"desktop remoto\\""\n' >> "$Z/vpns2lan"
 cat > "$D/bin/systemd-run" <<A
 #!/bin/bash
-for a in "\$@"; do case "\$a" in --on-active=*) s=\${a#*=} ;; esac; done
+for a in "\$@"; do case "\$a" in --on-active=*) s=\${a#*=} ;; --on-boot=*) s=\$(( \${a#*=} - \$(cut -d. -f1 /proc/uptime) )) ;; esac; done
 setsid bash -c 'sleep '\$s'; exec "\$@"' _ "\${@: -2}" > /dev/null 2>&1 & echo \$! > "$D/timer.pid"
 A
 cat > "$D/bin/systemctl" <<A

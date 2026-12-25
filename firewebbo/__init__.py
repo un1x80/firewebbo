@@ -563,7 +563,11 @@ def crea_app(cartella=None):
     @app.get("/dpi")
     @serve_firewall
     def dpi():
-        return render_template("dpi.html", pagina="dpi", d=leggi(dpi=["dpi"], conf=["conf"]), modulo=session.pop("modulo", {}))
+        d = leggi(dpi=["dpi"], conf=["conf"])
+        # Le reti a cui valgono i blocchi: l'origine delle regole con un nome, senza quelle che rifiutano solo QUIC
+        regole_dpi = [regole.leggi(r) for r in d["dpi"]["traffic"]["rules"]] if d["dpi"] else []
+        reti = list(dict.fromkeys(r["da"] or "tutte le reti IPv4" for r in regole_dpi if r["nome"] in d["dpi"]["names"]))
+        return render_template("dpi.html", pagina="dpi", d=d, reti=reti, modulo=session.pop("modulo", {}))
 
     @app.post("/dpi/<azione>")
     @serve_firewall

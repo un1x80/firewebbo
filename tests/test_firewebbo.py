@@ -391,6 +391,7 @@ class Pagine(unittest.TestCase):
     def test_dpi(self):
         p = self.manda("/dpi/aggiungi", nome="UFFICIO", da="10.0.0.0/24", quic="1").get_data(as_text=True)
         self.assertIn("<b>UFFICIO</b>", p)
+        self.assertIn('tutte queste reti insieme: <b class="mono">10.0.0.0/24</b>', p)
         a = self.applica()
         self.assertIn('comment "UFFICIO"', a)
         self.assertIn("UFFICIO_QUIC", a)
@@ -400,6 +401,7 @@ class Pagine(unittest.TestCase):
             self.manda("/dpi/sblocca", nome="YouTube")
         self.manda("/dpi/togli", nome="UFFICIO")
         self.assertNotIn("UFFICIO", self.file("dpi"))
+        self.assertIn("i blocchi non hanno effetto finché", self.pagina("/dpi"))
 
     def test_dos(self):
         p = self.pagina("/dos")

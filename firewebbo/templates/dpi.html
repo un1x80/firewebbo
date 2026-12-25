@@ -7,7 +7,7 @@
 {% if not d.dpi.installed %}<p class="avviso medio">Suricata non è installato sul firewall: <code>apt install suricata</code></p>
 {% elif not d.dpi.active %}<p class="avviso medio">Suricata è fermo: si accende al primo blocco o quando aggiungi una rete controllata.</p>{% endif %}
 <div class="griglia">
-<section class="pannello largo8"><header><h2>Reti controllate</h2><a href="{{ url_for('file', nome='dpi') }}">Apri il file</a></header>
+<section class="pannello largo8"><header><h2>Reti controllate</h2><span class="nota">Si aggiungono e si tolgono con Applica</span><a href="{{ url_for('file', nome='dpi') }}">Apri il file</a></header>
   <table><thead><tr><th>Nome</th><th>Traffico</th><th></th></tr></thead><tbody>{% for n in d.dpi.names %}<tr><td><b>{{ n }}</b></td><td class="mono">{% for r in d.dpi.traffic.rules if 'comment "' ~ n ~ '"' in r.text %}{{ r.text.split(' ct state')[0] }}{% endfor %}</td><td class="fine-riga">{{ togli(url_for('dpi_azione', azione='togli'), {'nome': n}, 'Non controllare più «' ~ n ~ '»?') }}</td></tr>
   {% else %}<tr><td colspan="3" class="vuoto">Nessuna rete controllata: i blocchi qui sotto non hanno effetto.</td></tr>{% endfor %}</tbody></table></section>
 <section class="pannello largo4"><header><h2>Aggiungi una rete</h2></header>
@@ -16,7 +16,8 @@
     <div class="coppia">{{ campo('Rete', 'da', modulo.da or d.conf.conf.LANRANGE.split()|first, '10.0.0.0/24', 'required') }}{{ campo('Verso', 'a', modulo.a, 'Qualsiasi') }}
     <label>Protocollo<select name="proto"><option value="">TCP e UDP</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>{{ campo('Porta', 'porta', modulo.porta, 'Tutte') }}</div>
     <label class="spunta"><input type="checkbox" name="quic" value="1" checked>Rifiuta QUIC, serve per bloccare i siti</label><div><button>Aggiungi</button></div></form></section>
-<section class="pannello largo12"><header><h2>Servizi</h2><span class="nota">Un clic blocca o sblocca, da subito</span></header><div class="dentro">
+<section class="pannello largo12"><header><h2>Servizi bloccati nelle reti controllate</h2><span class="nota">Un clic blocca o sblocca, da subito, per le connessioni nuove</span></header><div class="dentro">
+  <p>{% if reti %}Ogni blocco vale per tutte queste reti insieme: <b class="mono">{{ reti|join(', ') }}</b>. Il resto del traffico non è controllato.{% else %}Nessuna rete controllata: i blocchi non hanno effetto finché non ne aggiungi una.{% endif %}</p>
   <div class="servizi">{% for n in d.dpi.blocked %}{{ servizio(n, 'sblocca', 'Bloccato') }}{% endfor %}{% for n in d.dpi.services if n not in d.dpi.blocked %}{{ servizio(n, 'blocca', 'Permesso') }}{% endfor %}</div>
   <p class="nota">Sperimentale, solo IPv4. Riconosce i siti dal nome: DNS su HTTPS, ECH e VPN possono aggirarlo.</p></div></section></div>
 {% else %}<section class="pannello"><p class="vuoto">Torna visibile quando il firewall risponde.</p></section>{% endif %}

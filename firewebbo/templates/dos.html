@@ -19,6 +19,7 @@
 <div class="nota spiegazione">
   <p><b>Come funziona.</b> Chi supera i pacchetti al secondo viene scartato finché non rallenta. Il burst è quanti pacchetti può mandare di colpo prima che il limite scatti.</p>
   <p>Contano i ping e le connessioni aperte da internet, anche quelle già in corso. Le risposte a connessioni aperte da LAN e DMZ, come i download, non contano.</p>
+  <p><b>Per origine</b> il limite ferma chi attacca da pochi indirizzi, non un attacco con indirizzi falsi, dove ogni pacchetto sembra arrivare da qualcuno di diverso.</p>
   <p><b>Per destinazione</b> il limite è la somma di tutti quelli che scrivono a quell'indirizzo pubblico: durante un attacco può restare fuori anche chi è in regola.</p>
   <p>Se amministri il firewall da internet o attraverso una VPN, parti da limiti alti. Se resti fuori non confermare: dopo 60 secondi tornano le regole di prima.</p></div>
 {% elif d.stato %}<section class="pannello"><p class="vuoto">Questo Firewallo non ha ancora la protezione DoS: aggiornalo a una versione con il comando <code>firewallo-ctl dos</code>.</p></section>
