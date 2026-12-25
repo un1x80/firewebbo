@@ -200,7 +200,7 @@ def crea_app(cartella=None):
             return redirect(url_for("regole_zona", zona=dove[7:]))
         if dove == "regole":
             return redirect(url_for("regole_inizio"))
-        return redirect(url_for(dove if dove in ("nat", "dpi", "rete") else "panoramica"))
+        return redirect(url_for(dove if dove in ("nat", "dpi", "dos", "rete") else "panoramica"))
 
     def cambia(azione, dettaglio, *comando, fatto=None):
         """Come agisci, per i comandi che scrivono nei file: la modifica va poi applicata."""
@@ -588,6 +588,35 @@ def crea_app(cartella=None):
         else:
             abort(404)
         return redirect(url_for("dpi"))
+
+    # ---------- protezione DoS ----------
+    @app.get("/dos")
+    @serve_firewall
+    def dos():
+        d = leggi(dos=["dos"])
+        return render_template("dos.html", pagina="dos", d=d, righe=regole.limiti_dos(d["dos"]) if d["dos"] else [], scritto=session.pop("modulo", {}))
+
+    @app.post("/dos")
+    @serve_firewall
+    def dos_salva():
+        try:
+            ora = regole.limiti_dos(collega(attuale()).esegui("dos"))
+        except ErroreFirewall as e:
+            flash(str(e), "male")
+            return redirect(url_for("dos"))
+        nuovi, f = [], {}
+        for x in (x for r in ora for x in r["limiti"]):
+            k = x["chiave"]
+            f[k] = {"acceso": bool(request.form.get(f"acceso-{k}")), **{c: request.form.get(f"{c}-{k}", "").strip()[:12] for c in ("limite", "scorta")}}
+            if f[k]["acceso"] and (f[k]["limite"], f[k]["scorta"]) != ((str(x["rate"]), str(x["burst"])) if x["acceso"] else None):
+                nuovi.append(f"{k}={f[k]['limite']}" + (f"/{f[k]['scorta']}" if f[k]["scorta"] else ""))
+            elif x["acceso"] and not f[k]["acceso"]:
+                nuovi.append(f"{k}=off")
+        if not nuovi:
+            flash("Niente da cambiare.", "bene")
+        elif not cambia("Protezione DoS cambiata", " ".join(nuovi), "dos", "set", *nuovi):
+            session["modulo"] = f
+        return redirect(url_for("dos"))
 
     # ---------- interfacce e reti ----------
     @app.get("/rete")

@@ -102,3 +102,41 @@ if (cornice) addEventListener("message", (e) => {
     if (typeof m[k] === "string" && m[k]) q.set(k, m[k].slice(0, 100));
   location.href = cornice.dataset.blocca + "?" + q;
 });
+
+// Editor nftables: un bottone aggiunge o toglie il log dal testo della regola, con lo stesso prefisso che scrive firewallo-ctl
+// ("lan2wan : nome "). Le parole tra virgolette (il nome) non contano come comandi.
+const LOG = /(^|\s)log(\s+(prefix\s+"[^"]*"|(level|group|snaplen|queue-threshold)\s+\S+|flags\s+(ip options|tcp \S+|\S+)))*(?=\s|$)/;
+const coperto = (testo) => testo.replace(/"[^"]*"/g, (s) => `"${"_".repeat(s.length - 2)}"`);
+const haLog = (testo) => LOG.test(coperto(testo));
+const toglieLog = (testo) => {
+  const m = LOG.exec(coperto(testo));
+  return m ? (testo.slice(0, m.index) + " " + testo.slice(m.index + m[0].length).trimStart()).trim() : testo;
+};
+const metteLog = (testo, zona) => {
+  testo = testo.trim();
+  const c = /(?:^|\s)comment\s+"([^"]*)"/.exec(testo);
+  const nome = c ? c[1].replace(/[^a-zA-Z0-9 _.,:/-]/g, "").trim().slice(0, 60) : "";
+  // Prima del contatore e dell'azione: dopo un drop nft non scriverebbe più niente
+  const m = /(^|\s)(counter|accept|drop|reject|return|jump|goto|queue|continue|comment)(?=\s|$)/.exec(coperto(testo));
+  const dove = m ? m.index + m[1].length : testo.length;
+  return `${testo.slice(0, dove).trim()} log prefix "${zona} : ${nome ? nome + " " : ""}" ${testo.slice(dove)}`.trim();
+};
+const bottoneLog = document.querySelector("#log-nel-testo");
+if (bottoneLog) {
+  const { testo, zona_da, zona_a } = bottoneLog.form.elements;
+  const zona = () => `${zona_da.value}2${zona_a.value}`;
+  const dice = () => { bottoneLog.textContent = haLog(testo.value) ? "Togli log" : "Aggiungi log"; };
+  bottoneLog.addEventListener("click", () => {
+    testo.value = haLog(testo.value) ? toglieLog(testo.value) : metteLog(testo.value, zona());
+    dice();
+  });
+  testo.addEventListener("input", dice);
+  // Cambiando zona cambia anche il nome della catena nel log
+  let prima = zona();
+  for (const z of [zona_da, zona_a]) z.addEventListener("change", () => {
+    testo.value = testo.value.replace(`log prefix "${prima} : `, `log prefix "${zona()} : `);
+    prima = zona();
+  });
+  bottoneLog.parentElement.hidden = false;
+  dice();
+}

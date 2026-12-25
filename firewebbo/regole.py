@@ -199,7 +199,7 @@ def voce_log(riga):
     v = dict(re.findall(r"\b(IN|OUT|SRC|DST|PROTO|SPT|DPT)=(\S*)", riga))
     motivo = m[2].strip(" :") if m else ""
     return {"ora": m[1][:19].replace("T", " ") if m else "", "motivo": motivo, "riga": riga,
-            "scartato": bool(re.search(r"DROP|REJECT|bad_tcp|scart", motivo, re.I)), **{k: v.get(k, "") for k in
+            "scartato": bool(re.search(r"DROP|REJECT|bad_tcp|scart|^DOS_", motivo, re.I)), **{k: v.get(k, "") for k in
             ("IN", "OUT", "SRC", "DST", "PROTO", "SPT", "DPT")}}
 
 
@@ -220,6 +220,25 @@ def scartati(testo, quanti=5):
             porte.setdefault(v["SRC"], Counter())[v["DPT"]] += 1
     return [{"da": da, "breve": breve(da), "n": n, "porte": ", ".join(p for p, _ in porte.get(da, Counter()).most_common(3)) or "—"}
             for da, n in Counter(v["SRC"] for v in voci).most_common(quanti)]
+
+
+# ---------- protezione DoS ----------
+# Tipo -> nome, spiegazione e valori proposti (pacchetti al secondo, burst) per origine e per destinazione
+DOS = {"syn": ("SYN flood", "Richieste di connessione TCP", (50, 100), (500, 1000)),
+       "udp": ("UDP flood", "Tutto l'UDP, anche una VPN WireGuard che arriva da internet", (2000, 4000), (20000, 40000)),
+       "tcp": ("TCP flood", "Tutto il TCP, anche chi carica file su un tuo server", (5000, 10000), (50000, 100000)),
+       "icmp": ("ICMP flood", "Ping e messaggi di errore", (20, 50), (200, 500)),
+       "ip": ("IP flood", "Tutto il traffico insieme", (10000, 20000), (100000, 200000))}
+
+
+def limiti_dos(dati):
+    """Le righe della tabella: per ogni tipo i due limiti, per origine e per destinazione, con cosa proporre se sono spenti."""
+    ci_sono = {(x["type"], x["by"]): x for x in dati["limits"]}
+    return [{"nome": nome, "spiega": spiega, "limiti": [
+        {**ci_sono[tipo, verso], "chiave": f"{tipo}-{verso}", "acceso": ci_sono[tipo, verso]["rate"] is not None,
+         "limite": ci_sono[tipo, verso]["rate"] or proposto[0], "scorta": ci_sono[tipo, verso]["burst"] or proposto[1],
+         "log": f"DOS_{tipo}_{verso}".upper()} for verso, proposto in (("src", per_origine), ("dst", per_destinazione))]}
+        for tipo, (nome, spiega, per_origine, per_destinazione) in DOS.items()]
 
 
 # ---------- blocchi proposti da BlueView ----------

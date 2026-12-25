@@ -69,6 +69,10 @@ table ip nat {
                           ("ip6 daddr fd00::/8 accept", False), ("counter accept", True)):
             self.assertEqual(regole.corrisponde(self.leggi(testo), v), si, testo)
 
+    def test_log_della_protezione_dos(self):
+        v = regole.voce_log("2026-12-24T10:00:00 fw kernel: DOS_SYN_SRC : IN=b OUT= SRC=203.0.113.9 DST=8.8.8.8 PROTO=TCP SPT=1 DPT=443")
+        self.assertEqual((v["motivo"], v["scartato"]), ("DOS_SYN_SRC", True))
+
     def test_differenze(self):
         d = regole.differenze("diff -ruN version-1/filter/a now/filter/a\n--- version-1/filter/a\tx\n+++ now/filter/a\tx\n"
                               "@@ -1,2 +1 @@\n uguale\n--- tolta\n+messa\ndiff -ruN version-1/b now/b\nBinary files differ")
@@ -397,6 +401,36 @@ class Pagine(unittest.TestCase):
         self.manda("/dpi/togli", nome="UFFICIO")
         self.assertNotIn("UFFICIO", self.file("dpi"))
 
+    def test_dos(self):
+        p = self.pagina("/dos")
+        if "do_dos" not in (self.d / "usr/sbin/firewallo-ctl").read_text():                  # Firewallo senza il comando dos
+            self.assertIn("non ha ancora la protezione DoS", p)
+            return
+        conf = self.d / "etc/firewallo/firewallo.conf"
+        prima = conf.read_text()
+        self.assertNotIn(" checked", p)
+        self.assertIn('name="limite-syn-src" inputmode="numeric" maxlength="7" pattern="[1-9][0-9]*" aria-label="SYN flood, per origine: pacchetti al secondo" value="50"', p)
+        self.assertIn("Niente da cambiare", self.manda("/dos", **{"limite-syn-src": "70"}).get_data(as_text=True))     # spento: non conta
+        self.assertEqual(conf.read_text(), prima)
+        # un valore sbagliato: non si scrive niente e il modulo resta com'era
+        p = self.manda("/dos", **{"acceso-syn-src": "1", "limite-syn-src": "60", "scorta-syn-src": "90", "acceso-ip-dst": "1", "limite-ip-dst": "tanti"}).get_data(as_text=True)
+        self.assertIn("wrong limit", p)
+        self.assertIn('value="tanti"', p)
+        self.assertEqual(p.count(" checked"), 2)
+        self.assertEqual(conf.read_text(), prima)
+        accesi = {"acceso-syn-src": "1", "limite-syn-src": "60", "scorta-syn-src": "90", "acceso-icmp-dst": "1", "limite-icmp-dst": "200", "scorta-icmp-dst": ""}
+        p = self.manda("/dos", **accesi).get_data(as_text=True)
+        self.assertEqual((p.count(" checked"), p.count("Da applicare")), (2, 2))
+        self.assertIn('DOS_SYN_SRC="60 90"', conf.read_text())
+        self.assertIn('DOS_ICMP_DST="200 400"', conf.read_text())
+        self.assertIn("@dos_syn_src4 { ip saddr limit rate over 60/second burst 90 packets }", self.applica())
+        p = self.pagina("/dos")
+        self.assertNotIn("Da applicare", p)
+        self.assertIn('filtro=DOS_SYN_SRC" title="Vedi nei log">0</a>', p)
+        self.assertIn("Protezione DoS cambiata", self.pagina("/registro"))
+        self.manda("/dos")                                                                    # tutto spento
+        self.assertNotIn("dos_", self.applica())
+
     def test_rete(self):
         p = self.pagina("/rete")
         self.assertIn("10.40.40.1/24", p)
@@ -533,6 +567,7 @@ class Pagine(unittest.TestCase):
             self.assertIn("Indirizzo non valido", self.manda("/blueview", indirizzo=no).get_data(as_text=True), no)
         self.manda("/blueview", indirizzo="http://localhost:8080/#/fw/live")
         r = self.c.get("/blueview")
+        self.assertNotIn("errore di certificato", r.get_data(as_text=True))
         self.assertIn("; frame-src http://localhost:8080", r.headers["Content-Security-Policy"])
         self.assertTrue(r.headers["Content-Security-Policy"].endswith("http://localhost:8080"))
         p = r.get_data(as_text=True)
@@ -542,6 +577,7 @@ class Pagine(unittest.TestCase):
         self.assertIn('<h1 class="nascosto">BlueView</h1>', r.get_data(as_text=True))     # il nome si vede già nella cornice
         self.manda("/blueview", indirizzo="https://altro.example/")
         self.assertIn("continua a chiedere", self.pagina("/blueview"))
+        self.assertIn("errore di certificato", self.pagina("/blueview"))                   # solo in https
         self.manda("/blueview", indirizzo="")
         self.assertIn("Collega BlueView", self.pagina("/blueview"))
 
@@ -586,6 +622,11 @@ class Pagine(unittest.TestCase):
                    testo='ip saddr 198.51.100.7 counter drop comment "BlueView blocco 198.51.100.7"')
         prima = next(l for l in self.file("wan2fw").splitlines() if "rule" in l and "NFT" in l)
         self.assertIn("198.51.100.7", prima)                                                  # in cima alla catena
+        # il testo come lo lascia il bottone "Aggiungi log" (pagina.js)
+        self.assertIn('id="log-nel-testo"', p)
+        self.manda("/regole/libera", zona_da="wan", zona_a="fw",
+                   testo='ip saddr 198.51.100.8 log prefix "wan2fw : BlueView blocco 198.51.100.8 " counter drop comment "BlueView blocco 198.51.100.8"')
+        self.assertIn('wan2fw : BlueView blocco 198.51.100.8 ', self.file("wan2fw"))
         self.assertIn("Proposta di blocco non valida", self.pagina("/blueview/blocca?what=ip&remote=x"))
 
     def test_firewall_collegati(self):

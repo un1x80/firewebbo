@@ -11,6 +11,7 @@
   <section class="pannello largo12"><header><h2>Regola nftables</h2></header><div class="dentro">
     <div class="coppia">{{ scegli_zona('Zona di origine', 'zona_da', da, altro=fissa|safe) }}{{ scegli_zona('Zona di destinazione', 'zona_a', a, altro=fissa|safe) }}</div>
     <label>Testo della regola<input class="mono" name="testo" required maxlength="1000" value="{{ modulo.testo }}" placeholder='meta l4proto icmp limit rate 5/second counter accept comment "ping"'></label>
+    <div hidden><button type="button" class="secondario" id="log-nel-testo">Aggiungi log</button> <span class="nota">Scrive nei log il traffico di questa regola.</span></div>
     <p class="nota">Senza "add rule" e senza catena. La controlla nft prima di scriverla.</p></div></section>
 {% else %}
   <section class="pannello largo12"><header><h2>Generale</h2></header><div class="dentro"><div class="coppia">{{ campo('Nome', 'nome', modulo.nome, 'gestionale', 'maxlength=60 autofocus') }}

@@ -4,7 +4,7 @@
 {% block contenuto %}
 <form class="barra" method="get"><label>Periodo<select name="periodo">{% for k, v in PERIODI.items() %}<option value="{{ k }}"{% if k == periodo %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
   <label class="cerca">Cerca<input name="filtro" type="search" value="{{ filtro }}" maxlength="60" list="catene" placeholder="10.0.0.5, DROP, lan2wan"></label>
-  <datalist id="catene">{% for x in ('INPUT_DROP', 'FORWARD_DROP', 'OUTPUT_DROP', 'DROP', 'state', 'icmp_good', 'bad_tcp_flags', 'POSTROUTING', 'PREROUTING') %}<option>{{ x }}</option>{% endfor %}{% for da in ZONE %}{% for a in ZONE %}<option value="{{ da }}2{{ a }}">Da {{ NOMI[da] }} a {{ NOMI[a] }}</option>{% endfor %}{% endfor %}</datalist>
+  <datalist id="catene">{% for x in ('INPUT_DROP', 'FORWARD_DROP', 'OUTPUT_DROP', 'DROP', 'DOS_', 'state', 'icmp_good', 'bad_tcp_flags', 'POSTROUTING', 'PREROUTING') %}<option>{{ x }}</option>{% endfor %}{% for da in ZONE %}{% for a in ZONE %}<option value="{{ da }}2{{ a }}">Da {{ NOMI[da] }} a {{ NOMI[a] }}</option>{% endfor %}{% endfor %}</datalist>
   <label class="spunta"><input type="checkbox" name="vivo" value="1"{% if dal_vivo %} checked{% endif %}>Aggiorna da solo</label><button data-attesa="">Cerca</button></form>
 <section class="pannello"{% if dal_vivo %} data-ricarica="5"{% endif %}>
   {% if voci %}<div class="scorri"><table class="fitta"><thead><tr><th>Ora</th><th>Esito</th><th>Regola</th><th>Entra</th><th>Esce</th><th>Origine</th><th>Destinazione</th><th>Protocollo</th></tr></thead><tbody class="mono">

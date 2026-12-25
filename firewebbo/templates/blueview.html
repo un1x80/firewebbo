@@ -17,10 +17,19 @@ BLUEVIEW_FRAME_ORIGINS={{ origine }}</pre>
   <pre class="mono">"embed_key_env": "{{ fw.blueview_id | upper | replace('-', '_') }}_EMBED"</pre>
   <p>Se più applicazioni o più Firewebbo mostrano BlueView, in <code>BLUEVIEW_FRAME_ORIGINS</code> vanno tutti i loro indirizzi, separati da spazi.
     La chiave è un segreto come una password: chi la conosce vede questo firewall in BlueView.</p></div>{% endmacro %}
+{% macro certificato() %}<details class="nota"><summary>Firefox o Chrome danno errore di certificato?</summary>
+  <p>La cornice la apre il browser: Firewebbo non può ignorare il certificato al posto suo. Se BlueView usa la sua autorità interna
+    (<code>BLUEVIEW_TLS=internal</code>), il browser deve conoscerla. Si fa una volta per ogni computer.</p>
+  <p>1. Nella cartella di BlueView estrai il certificato dell'autorità:</p>
+  <pre class="mono">docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./blueview-ca.crt</pre>
+  <p>2. In Firefox: Impostazioni, Privacy e sicurezza, Certificati, <b>Mostra certificati</b>, scheda <b>Autorità</b>, <b>Importa</b>.
+    Scegli il file e spunta la fiducia per i siti web. In Chrome: Impostazioni, Privacy e sicurezza, Sicurezza, <b>Gestisci certificati</b>.</p>
+  <p>3. Ricarica questa pagina.</p>
+  <p>Accettare l'eccezione a mano non basta: il certificato cambia ogni poche ore.</p></details>{% endmacro %}
 {# Nella cornice c'è già il nome BlueView: qui il titolo resta solo per chi usa un lettore di schermo #}
 {% block testata %}{% if fw.blueview %}<h1 class="nascosto">BlueView</h1><span class="nota">{% if sorgente != fw.blueview %}Sola lettura, solo per questo firewall.{% elif altrove %}<b>Se BlueView continua a chiedere la password</b>, apri Firewebbo con lo stesso indirizzo di BlueView, oppure indica l'id del firewall in BlueView.{% else %}BlueView ha il suo accesso, separato da Firewebbo.{% endif %}</span>
   <a class="bottone secondario" href="{{ fw.blueview }}" target="_blank" rel="noopener noreferrer">Apri a parte</a>
-  <details class="tendina larga"><summary class="bottone secondario">Impostazioni{{ icona('giu') }}</summary><div>{{ modulo('Salva') }}{% if fw.blueview_chiave %}{{ istruzioni() }}{% endif %}</div></details>{% else %}{{ super() }}{% endif %}{% endblock %}
+  <details class="tendina larga"><summary class="bottone secondario">Impostazioni{{ icona('giu') }}</summary><div>{{ modulo('Salva') }}{% if fw.blueview.startswith('https:') %}{{ certificato() }}{% endif %}{% if fw.blueview_chiave %}{{ istruzioni() }}{% endif %}</div></details>{% else %}{{ super() }}{% endif %}{% endblock %}
 {% block tipo_main %}{% if fw.blueview %} class="piena"{% endif %}{% endblock %}
 {% block contenuto %}
 {% if fw.blueview %}

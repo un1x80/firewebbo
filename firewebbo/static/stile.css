@@ -110,10 +110,15 @@ progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius:
 /* BlueView: la cornice prende tutto lo spazio che resta */
 .corpo:has(> main.piena) { display: flex; flex-direction: column; height: 100vh; } main.piena { flex: 1; min-height: 420px; display: flex; flex-direction: column; padding: 0; }
 .testata > .nota { flex: 1; white-space: normal; } .cornice { flex: 1; width: 100%; border: 0; background: var(--fondo); }
-.tendina.larga > div { width: min(420px, 88vw); }
+.tendina.larga > div { width: min(420px, 88vw); max-height: calc(100vh - 130px); overflow-y: auto; }
 
 /* versioni */
 .pila { display: grid; gap: 16px; align-content: start; min-width: 0; } .diff span { display: block; min-height: 1.5em; } .diff .piu { color: var(--bene); background: #4cb7821a; } .diff .meno { color: var(--male); background: #e8656f1a; } .diff .punto { color: var(--spento); }
 
 /* traffico di una regola */
 .cifra { font-size: 30px; line-height: 1.2; font-variant-numeric: tabular-nums; } .in-mezzo, main .avviso.in-mezzo { margin: 16px 0; }
+.tendina details.nota { padding: 8px; } .tendina details.nota > p { margin: 8px 0; } .tendina details.nota > summary { cursor: pointer; color: var(--testo); } .tendina details.nota pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* protezione DoS */
+.dos input:not([type=checkbox]) { width: 96px; font-variant-numeric: tabular-nums; } .dos td:nth-child(6), .dos thead tr:first-child th:nth-child(3), .dos thead tr:last-child th:nth-child(5) { border-left: 1px solid var(--linea); } .dos thead tr:last-child th:first-child { padding-left: 12px; }
+.spiegazione { margin-top: 20px; max-width: 860px; display: grid; gap: 8px; }

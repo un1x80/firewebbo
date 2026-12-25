@@ -21,11 +21,30 @@ o copia la cartella `dati/`, comanda il firewall**. Se la modifica dei file e il
 in quella riga scrivi `FIREWALLO_CTL_EDIT=no xargs` al posto di `xargs`: il resto continua a funzionare.
 
 Si fa tutto quello che c'è nel menù di Firewallo: regole, porte, NAT, DPI, interfacce, file di configurazione, log, backup,
-versioni della configurazione (elenco, differenze, ritorno a una versione), avvio e arresto. Per ogni regola si vede quanto ha accettato o bloccato (il contatore di nftables) e, se scrive nei log,
+versioni della configurazione (elenco, differenze, ritorno a una versione), protezione DoS (limiti contro i flood dalla WAN,
+con i pacchetti scartati), avvio e arresto. Per ogni regola si vede quanto ha accettato o bloccato (il contatore di nftables) e, se scrive nei log,
 le singole connessioni. File e backup fino a 64 KB.
 
 Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https (nginx, Caddy) e avviala con
 `FIREWEBBO_HTTPS=1`: senza https le password passano in chiaro.
+
+## BlueView: errore di certificato nella cornice
+
+La cornice di BlueView la apre il browser, non Firewebbo: per questo in Firewebbo non c'è una spunta per ignorare il certificato.
+Con `BLUEVIEW_TLS=internal` BlueView firma i certificati con una sua autorità, che il browser non conosce. Va importata una volta
+su ogni computer da cui si apre Firewebbo:
+
+1. Nella cartella di BlueView estrai il certificato dell'autorità (è pubblico, non è un segreto):
+
+       docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./blueview-ca.crt
+
+2. In Firefox apri `about:preferences#privacy`, poi **Certificati → Mostra certificati… → Autorità → Importa…**, scegli il file e
+   spunta la fiducia per l'identificazione di siti web. In Chrome: **Impostazioni → Privacy e sicurezza → Sicurezza → Gestisci certificati**.
+3. Ricarica Firewebbo.
+
+- Accettare l'eccezione a mano non basta: il certificato di BlueView dura 12 ore e poi cambia. L'autorità invece dura circa 10 anni.
+- Se si cancella il volume `caddy-data` di BlueView l'autorità cambia, e va importata di nuovo. I normali riavvii non la toccano.
+- Con un nome DNS pubblico e Let's Encrypt (`BLUEVIEW_TLS=` un indirizzo email) non serve importare niente.
 
 ## Com'è fatta
 
