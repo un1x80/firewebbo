@@ -1,6 +1,7 @@
 """Traduce le regole nft in campi da mostrare. Quello che non riconosce resta visibile come testo."""
 import ipaddress
 import re
+import socket
 from collections import Counter
 
 ZONE = ("lan", "wan", "dmz", "vpns", "fw")
@@ -17,7 +18,7 @@ def separa(zona):
 def leggi(regola):
     testo = regola["text"]
     r = {"n": regola["n"], "testo": testo, "tipo": regola["type"], "catena": regola.get("chain", ""), "da": "", "a": "", "proto": "", "porta": "",
-         "sorgente": "", "azione": "", "nome": "", "log": False, "altro": "", "scritto_da": "", "scritto_a": ""}
+         "sorgente": "", "azione": "", "nome": "", "log": False, "altro": "", "scritto_da": "", "scritto_a": "", "prefisso": ""}
     if regola["type"] != "rule":
         r["altro"] = testo
         return r
@@ -34,6 +35,7 @@ def leggi(regola):
         r["nome"] = m[1].strip()
     if m := prendi(r'\blog prefix "([^"]*)"'):
         r["log"] = True
+        r["prefisso"] = m[1]
         # Il vecchio Add Rule metteva il nome solo nel log: "lan2wan: nome"
         r["nome"] = r["nome"] or re.sub(r"^\w+ ?: ?", "", m[1]).strip()
     for campo, chiave in (("saddr", "da"), ("daddr", "a")):
@@ -124,7 +126,7 @@ def tabella(zone):
             if z["porte"]:
                 gruppi = [(p, [x for q, x in z["porte"] if q == p]) for p in ("TCP", "UDP")]
                 righe.append({**dove, "tipo": "porte", "nome": "Porte aperte a tutti", "azione": "accept", "log": True, "altro": "",
-                              "testo": " ".join(x for _, x in z["porte"]), "gruppi": [g for g in gruppi if g[1]]})
+                              "testo": " ".join(x for _, x in z["porte"]), "conta_porte": z.get("conta_porte", []), "gruppi": [g for g in gruppi if g[1]]})
     return righe
 
 
@@ -313,3 +315,127 @@ def differenze(testo):
             tipo = {"+": "piu", "-": "meno", "@": "punto"}.get(r[:1], "")
             elenco[-1]["righe"].append((tipo, r))
     return elenco
+
+
+# ---------- traffico di ogni regola ----------
+# I contatori stanno nelle regole caricate, che nft riscrive a modo suo: si abbinano a quelle dei file per significato.
+def _rete(x):
+    try:
+        return str(ipaddress.ip_network(x, strict=False))
+    except ValueError:
+        return x
+
+
+def _porta(x, proto):
+    try:
+        return x if x[:1].isdigit() else str(socket.getservbyname(x, proto.lower()))
+    except OSError:
+        return x
+
+
+def _voci(x):
+    """10.0.0.1 oppure { 80, 443 } -> elenco"""
+    return [v.strip() for v in x.strip("{} ").split(",") if v.strip()]
+
+
+def firma(r):
+    """Quello che la regola fa, uguale per la riga del file e per come la mostra nft."""
+    altro = re.sub(r"\{([^}]*)\}", lambda m: "{" + ",".join(sorted(_voci(m[1]))) + "}", r["altro"].replace('"', ""))
+    altro = re.sub(r"\breject with icmpx?(?: type)? port-unreachable", "reject", altro)
+    return (*(tuple(sorted(map(_rete, _voci(r[k])))) for k in ("da", "a")), r["proto"],
+            *(tuple(sorted(_porta(v, r["proto"]) for v in _voci(r[k]))) for k in ("sorgente", "porta")),
+            r["azione"], r["nome"], r["prefisso"].strip(), " ".join(altro.split()))
+
+
+def caricate(testo, tabella="filter"):
+    """Regole attive di "ruleset" per catena, di una sola tabella, con i pacchetti contati (None senza counter)."""
+    catene, giusta, catena = {}, False, None
+    for riga in testo.splitlines():
+        if m := re.match(r"table \S+ (\S+) \{", riga):
+            giusta, catena = m[1] == tabella, None
+        elif m := re.match(r"\tchain (\S+) \{", riga):
+            catena = catene.setdefault(m[1], []) if giusta else None
+        elif riga.startswith("\t}"):
+            catena = None
+        elif catena is not None and riga.startswith("\t\t") and not re.match(r"\s+(type \S+ hook|policy) ", riga):
+            conta = re.search(r"\bcounter packets (\d+) bytes \d+", riga)
+            scritta = re.sub(r"\bcounter packets \d+ bytes \d+", "counter", riga).strip()
+            scritta = re.sub(r"\breject with icmpx?(?: type)? port-unreachable", "reject", scritta)
+            catena.append({**leggi({"n": 0, "type": "rule", "text": scritta}), "pacchetti": int(conta[1]) if conta else None})
+    return catene
+
+
+def _porta_aperta(r, zona):
+    """Le porte di TCPPORT e UDPPORT diventano regole con il log "ACCEPTED tcp 22 lan2fw : "."""
+    return bool(re.fullmatch(rf"ACCEPTED (tcp|udp) \S+ {zona} ?: ?", r["prefisso"]))
+
+
+def abbina(elenco, libere):
+    """Mette in ogni regola "attiva" e "pacchetti". Quelle non trovate tra le caricate restano non attive."""
+    # Prima il significato intero, poi, per quello che nft ha riscritto, nome, log e azione se non ci sono dubbi
+    def larga(r):
+        return r["nome"], r["prefisso"].strip(), r["azione"]
+    mancano = []
+    for r in elenco:
+        r["attiva"], r["pacchetti"] = False, None
+        if r["tipo"] != "rule":
+            continue
+        # Dal testo: leggi_nat ha già tolto dei pezzi da "altro"
+        cerco = firma(leggi({"n": 0, "type": "rule", "text": r["testo"]}))
+        trovata = next((c for c in libere.get(r["catena"], []) if firma(c) == cerco), None)
+        if trovata:
+            libere[r["catena"]].remove(trovata)
+            r["attiva"], r["pacchetti"] = True, trovata["pacchetti"]
+        else:
+            mancano.append(r)
+    for r in mancano:
+        simili = [c for c in libere.get(r["catena"], []) if larga(c) == larga(r)]
+        # Solo con una variabile della shell nel testo: altrimenti è diversa perché è stata cambiata e non applicata
+        if "$" in r["testo"] and len(simili) == 1 and sum(larga(x) == larga(r) for x in mancano) == 1:
+            r["attiva"], r["pacchetti"] = True, simili[0]["pacchetti"]
+
+
+def conta(zone, testo):
+    """Il traffico di tutte le regole di "list", porte aperte comprese."""
+    catene = caricate(testo)
+    for nome, z in zone.items():
+        abbina(z["regole"], {c: [r for r in rr if not _porta_aperta(r, nome)] for c, rr in catene.items()})
+        aperte = {(r["proto"], r["porta"]): r["pacchetti"] for r in catene.get(nome, []) if _porta_aperta(r, nome)}
+        z["conta_porte"] = [(p, x, aperte.get((p, x.replace(":", "-")))) for p, x in z["porte"]]
+    return zone
+
+
+AUTOMATICA = "NAT POSTROUTING "                 # testo nel log del NAT che Firewallo fa da solo per le reti di LANRANGE
+
+
+def conta_nat(elenco, testo):
+    """Come conta, per firewallo.nat. Torna il conto delle regole automatiche: {rete: pacchetti}."""
+    catene, automatiche = caricate(testo, "nat"), {}
+    for r in catene.get("POSTROUTING", []):
+        if r["prefisso"].startswith(AUTOMATICA):
+            rete = r["prefisso"][len(AUTOMATICA):].split(" ")[0]
+            automatiche[rete] = automatiche.get(rete, 0) + (r["pacchetti"] or 0)
+    abbina(elenco, {c: [r for r in rr if not r["prefisso"].startswith(AUTOMATICA)] for c, rr in catene.items()})
+    return automatiche
+
+
+def corrisponde(r, v):
+    """La riga di log può essere di questa regola? Più regole possono avere lo stesso testo nel log."""
+    def dentro(indirizzo, elenco):
+        try:
+            return any(ipaddress.ip_address(indirizzo) in ipaddress.ip_network(x, strict=False) for x in elenco)
+        except (ValueError, TypeError):
+            return True                      # insiemi, "!=", variabili: non si può dire, si tiene
+
+    def porta(p, elenco):
+        try:
+            limiti = [tuple(map(int, (_porta(x, r["proto"]).split("-") * 2)[:2])) for x in elenco]
+            return any(a <= int(p) <= b for a, b in limiti)
+        except ValueError:
+            return True
+    return (not r["proto"] or v["PROTO"] == r["proto"]) and all(not r[k] or dentro(v[c], _voci(r[k])) for k, c in (("da", "SRC"), ("a", "DST"))) \
+        and all(not r[k] or porta(v[c], _voci(r[k])) for k, c in (("sorgente", "SPT"), ("porta", "DPT")))
+
+
+def primi(voci, campo, quanti=5):
+    return [(breve(x), n) for x, n in Counter(v[campo] for v in voci if v[campo]).most_common(quanti)]

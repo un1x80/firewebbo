@@ -33,6 +33,42 @@ class Lettura(unittest.TestCase):
         r = self.leggi("ip6 saddr fd00::/8 tcp dport { 80, 443 } counter reject")
         self.assertEqual((r["da"], r["porta"], r["azione"], r["altro"]), ("fd00::/8", "{ 80, 443 }", "reject", ""))
 
+    def test_contatori(self):
+        def riga(n, testo):
+            return {"n": n, "type": "rule", "chain": "lan2wan", "text": testo}
+        z = {"lan2wan": regole.zona({"zone": "lan2wan", "tcp": ["22", "25"], "udp": [], "rules": [
+            riga(1, 'ip saddr 10.0.0.9/32 tcp dport { https, 80 } log prefix "lan2wan : a " counter accept comment "a"'),
+            riga(2, 'tcp dport 99 counter drop'), riga(3, 'tcp dport 99 counter drop'), riga(4, 'tcp dport 77 counter drop'),
+            riga(5, 'iifname $LANIF_1 udp dport 5 counter reject comment "v"'), riga(6, 'tcp dport 8 accept'),
+            riga(7, 'tcp dport 55 counter drop comment "cambiata"')]})}
+        r = regole.conta(z, """table inet filter {
+\tchain lan2wan {
+\t\ttcp dport 1 counter packets 9 bytes 9 drop
+\t\tip saddr 10.0.0.9 tcp dport { 80, 443 } log prefix "lan2wan : a " counter packets 5 bytes 300 accept comment "a"
+\t\ttcp dport 99 counter packets 7 bytes 1 drop
+\t\ttcp dport 99 counter packets 0 bytes 0 drop
+\t\tiifname "ens18" udp dport 5 counter packets 3 bytes 1 reject with icmpx port-unreachable comment "v"
+\t\ttcp dport 8 accept
+\t\ttcp dport 54 counter packets 4 bytes 1 drop comment "cambiata"
+\t\ttcp dport 22 log prefix "ACCEPTED tcp 22 lan2wan : " counter packets 12 bytes 1 accept
+\t}
+}
+table ip nat {
+\tchain lan2wan {
+\t\ttcp dport 77 counter packets 1 bytes 1 drop
+\t}
+}""")["lan2wan"]
+        self.assertEqual([(x["attiva"], x["pacchetti"]) for x in r["regole"]],
+                         [(True, 5), (True, 7), (True, 0), (False, None), (True, 3), (True, None), (False, None)])
+        self.assertEqual(r["conta_porte"], [("TCP", "22", 12), ("TCP", "25", None)])
+
+    def test_log_della_regola_giusta(self):
+        v = regole.voce_log("2026-12-24T10:00:00 fw kernel: lan2wan : IN=a OUT=b SRC=10.0.0.9 DST=8.8.8.8 PROTO=TCP SPT=1 DPT=443")
+        for testo, si in (("ip saddr 10.0.0.0/24 tcp dport 443 accept", True), ("tcp dport { 80, https } accept", True), ("tcp dport 400-500 drop", True),
+                          ("ip saddr 10.0.1.0/24 tcp dport 443 accept", False), ("udp dport 443 accept", False), ("tcp dport 80 accept", False),
+                          ("ip6 daddr fd00::/8 accept", False), ("counter accept", True)):
+            self.assertEqual(regole.corrisponde(self.leggi(testo), v), si, testo)
+
     def test_differenze(self):
         d = regole.differenze("diff -ruN version-1/filter/a now/filter/a\n--- version-1/filter/a\tx\n+++ now/filter/a\tx\n"
                               "@@ -1,2 +1 @@\n uguale\n--- tolta\n+messa\ndiff -ruN version-1/b now/b\nBinary files differ")
@@ -409,6 +445,47 @@ class Pagine(unittest.TestCase):
         self.assertEqual(self.file("lan2lan"), prima)
         self.assertIn("not a firewallo backup", self.manda("/backup/ripristina", backup=(io.BytesIO(b"x"), "b")).get_data(as_text=True))
 
+    def test_traffico_di_una_regola(self):
+        self.manda("/regole/fw2wan/aggiungi", proto="udp", porta="9999", azione="drop", nome="spia")
+        n = re.search(r'id="r-fw2wan-(\d+)"[^>]*data-cerca="spia', self.pagina("/regole"))[1]
+        self.assertIn("Non attiva", self.pagina("/regole"))
+        self.assertIn("non tra quelle caricate", self.pagina(f"/regole/fw2wan/{n}/traffico"))
+        self.applica()
+        manda = "for i in 1 2 3; do echo x > /dev/udp/198.51.100.1/9999; done; timeout 0.3 bash -c 'echo > /dev/tcp/198.51.100.1/80'"
+        subprocess.run(["nsenter", "-t", (self.d / "rete.pid").read_text().strip(), "-U", "-n", "--preserve-credentials", "bash", "-c", manda],
+                       capture_output=True)
+        p = self.pagina(f"/regole/fw2wan/{n}/traffico")
+        self.assertIn('<p class="cifra">3</p>', p)
+        self.assertIn("non scrive nei log", p)
+        self.assertRegex(self.pagina("/regole"), rf'/regole/fw2wan/{n}/traffico"[^>]*>3</a>')
+        self.assertRegex(self.pagina("/regole/fw2wan/porte/traffico"), r"TCP 80</td><td class=\"fine-riga\">[1-9]")
+        tv = re.search(r'id="r-lan2wan-(\d+)"[^>]*data-cerca="tv ospiti', self.pagina("/regole"))[1]
+        p = self.pagina(f"/regole/lan2wan/{tv}/traffico")
+        self.assertIn("142.250.180.10:443", p)
+        self.assertIn("Bloccato", p)
+        self.assertNotIn("93.184.216.34", p)
+        self.assertIn("93.184.216.34:443", self.pagina("/regole/lan2wan/porte/traffico?periodo=1h"))
+        self.assertEqual(self.c.get("/regole/lan2wan/1/traffico?periodo=x").status_code, 404)
+        self.assertIn("non c&#39;è più", self.pagina("/regole/lan2wan/99/traffico"))
+
+    def test_traffico_del_nat(self):
+        self.manda("/nat/uscita", interfaccia="ens19", da="198.51.100.2", nome="fw conta", nuovo="198.51.100.2")
+        n = lambda: re.search(r'id="n-(\d+)"(?:(?!</tr>).)*fw conta', self.pagina("/nat"), re.S)[1]
+        self.assertRegex(self.pagina("/nat"), r"(?s)fw conta(?:(?!</tr>).)*Non attiva")
+        self.applica()
+        subprocess.run(["nsenter", "-t", (self.d / "rete.pid").read_text().strip(), "-U", "-n", "--preserve-credentials", "timeout", "0.3",
+                        "bash", "-c", "echo > /dev/tcp/198.51.100.1/80"], capture_output=True)
+        p = self.pagina(f"/nat/{n()}/traffico")
+        self.assertIn('<p class="cifra">1</p>', p)
+        self.assertIn("connessioni tradotte", p)
+        self.assertIn("non scrive nei log", p)
+        self.assertRegex(self.pagina("/nat"), r'(?s)sito web(?:(?!</tr>).)*/traffico"[^>]*>0</a>')
+        self.assertRegex(self.pagina("/nat"), r'(?s)Automatico per la LAN(?:(?!</tr>).)*/traffico\?rete=10.0.0.0/24"[^>]*>0</a>')
+        p = self.pagina("/nat/automatico/traffico?rete=10.0.0.0/24")
+        self.assertIn("10.0.0.10:51000", p)
+        self.assertIn("Tradotto", p)
+        self.assertEqual(self.c.get("/nat/automatico/traffico?rete=1.1.1.1").status_code, 404)
+
     def test_versioni(self):
         def ultima():
             return max(int(n) for n in re.findall(r"/versioni/(\d+)/ripristina", self.pagina("/versioni")))
@@ -462,6 +539,7 @@ class Pagine(unittest.TestCase):
         self.assertIn('src="http://localhost:8080/#/fw/live"', p)
         self.assertNotIn("continua a chiedere", p)
         self.assertNotIn("frame-src", self.c.get("/").headers["Content-Security-Policy"])
+        self.assertIn('<h1 class="nascosto">BlueView</h1>', r.get_data(as_text=True))     # il nome si vede già nella cornice
         self.manda("/blueview", indirizzo="https://altro.example/")
         self.assertIn("continua a chiedere", self.pagina("/blueview"))
         self.manda("/blueview", indirizzo="")

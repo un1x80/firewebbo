@@ -31,7 +31,7 @@
 
 <div class="corpo">
   <header class="testata">
-    <h1>{{ qui.titolo }}</h1>
+    {% block testata %}<h1>{{ qui.titolo }}</h1>{% endblock %}
     {% if fw %}
       {% if d is defined %}{% if d.errore %}<span class="spia male">Non raggiungibile</span>{% elif d.stato.running %}<span class="spia bene">Attivo</span>{% else %}<span class="spia male">Fermo: tutto aperto</span>{% endif %}{% endif %}
       <details class="tendina"><summary class="bottone secondario">{{ icona('firewall') }}{{ fw.nome }}{{ icona('giu') }}</summary><div>

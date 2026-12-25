@@ -73,6 +73,7 @@ def crea_app(cartella=None):
         PERMANENT_SESSION_LIFETIME=8 * 3600, MAX_CONTENT_LENGTH=256 * 1024)
     app.teardown_appcontext(db.chiudi)
     app.jinja_env.filters["quando"] = lambda t: time.strftime("%d/%m/%Y %H:%M", time.localtime(t))
+    app.jinja_env.filters["migliaia"] = lambda n: f"{n:,}".replace(",", ".")
     app.jinja_env.globals.update(ZONE=regole.ZONE, NOMI=regole.NOMI, AZIONI=regole.AZIONI, separa=regole.separa)
 
     # ---------- accesso ----------
@@ -234,7 +235,9 @@ def crea_app(cartella=None):
     @app.get("/regole")
     @serve_firewall
     def regole_inizio():
-        d = leggi(list=["list"])
+        d = leggi(list=["list"], attive=["ruleset"])
+        if d["attive"]:
+            regole.conta(d["zone"], d["attive"]["text"])
         return render_template("regole.html", pagina="regole", d=d, righe=regole.tabella(d["zone"]))
 
     @app.get("/regole/<zona>")
@@ -275,6 +278,41 @@ def crea_app(cartella=None):
         da, a = regole.separa(zona)
         return render_template("regola.html", pagina="regole", d=d, da=da, a=a, cambio=r, semplice=campi_regola is not None,
                                libera=libera, modulo=scritto or ({"testo": r["testo"]} if libera else campi_regola))
+
+    def righe_di_log(periodo, cerca, buona):
+        """Le righe di log con quel testo, dalla più recente; None se non si possono cercare. E se forse ce ne sono altre."""
+        cerca = cerca.lstrip("-")                      # per firewallo-ctl sarebbe un'opzione
+        if not cerca or "$" in cerca:
+            return None, False
+        try:
+            righe = collega(attuale()).esegui("logs", periodo, cerca)["text"].splitlines()
+        except ErroreFirewall as e:
+            flash(str(e), "male")
+            return None, False
+        return [v for v in map(regole.voce_log, reversed(righe)) if buona(v)], len(righe) >= 500
+
+    @app.get("/regole/<zona>/<int:n>/traffico")
+    @app.get("/regole/<zona>/porte/traffico", defaults={"n": 0})
+    @serve_firewall
+    def regola_traffico(zona, n):
+        """Cosa ha accettato o scartato una regola: il contatore di nft e, se scrive nei log, le singole connessioni. n=0: porte aperte."""
+        periodo = request.args.get("periodo", "1d")
+        if zona not in ZONE_VALIDE or periodo not in regole.PERIODI:
+            abort(404)
+        d = leggi(list=["list", zona], attive=["ruleset"])
+        if not d["zone"] or not d["attive"]:
+            return render_template("traffico.html", pagina="regole", d=d, r=None, zona=zona)
+        z = regole.conta(d["zone"], d["attive"]["text"])[zona]
+        r = next((r for r in z["regole"] if r["n"] == n and r["tipo"] == "rule"), None)
+        if n and r is None:
+            flash("Questa regola non c'è più.", "male")
+            return redirect(url_for("regole_inizio"))
+        # Nel log il testo della regola è attaccato a "IN=": così "tv" non prende anche "tv 2"
+        cerca = (r["prefisso"] and r["prefisso"] + "IN=") if n else f" {zona} : IN="
+        voci, troppe = righe_di_log(periodo, cerca, lambda v: regole.corrisponde(r, v) if n else v["motivo"].startswith("ACCEPTED "))
+        return render_template("traffico.html", pagina="regole", d=d, r=r, z=z, zona=zona, n=n, voci=voci, troppe=troppe, periodo=periodo,
+                               PERIODI=regole.PERIODI, scarta=bool(r) and r["azione"] in ("drop", "reject"),
+                               origini=regole.primi(voci or [], "SRC"), destinazioni=regole.primi(voci or [], "DST"))
 
     def zona_scelta(zona):
         """Dall'indirizzo della pagina, o per una regola nuova dalle due zone scelte nel modulo."""
@@ -409,11 +447,43 @@ def crea_app(cartella=None):
     @app.get("/nat")
     @serve_firewall
     def nat():
-        d = leggi(nat=["nat"], conf=["conf"])
+        d, automatiche = leggi(nat=["nat"], conf=["conf"], attive=["ruleset"]), {}
         elenco = [regole.leggi_nat(r) for r in d["nat"]["rules"]] if d["nat"] else []
         for x in regole.vicine(elenco):
             x["semplice"] = regole.modulo_nat(x) is not None
-        return render_template("nat.html", pagina="nat", d=d, elenco=elenco)
+        if d["attive"]:
+            automatiche = regole.conta_nat(elenco, d["attive"]["text"])
+        return render_template("nat.html", pagina="nat", d=d, elenco=elenco, automatiche=automatiche)
+
+    @app.get("/nat/<int:n>/traffico")
+    @app.get("/nat/automatico/traffico", defaults={"n": 0})
+    @serve_firewall
+    def nat_traffico(n):
+        """Come regola_traffico. n=0: il NAT automatico di una rete della LAN (rete=...)."""
+        periodo, rete = request.args.get("periodo", "1d"), request.args.get("rete", "")
+        if periodo not in regole.PERIODI:
+            abort(404)
+        d = leggi(nat=["nat"], conf=["conf"], attive=["ruleset"])
+        if not d["nat"] or not d["conf"] or not d["attive"]:
+            return render_template("traffico.html", pagina="nat", d=d, r=None)
+        elenco = [regole.leggi_nat(r) for r in d["nat"]["rules"]]
+        automatiche = regole.conta_nat(elenco, d["attive"]["text"])
+        if n:
+            r = next((r for r in elenco if r["n"] == n and r["tipo"] == "rule"), None)
+            if r is None:
+                flash("Questa regola non c'è più.", "male")
+                return redirect(url_for("nat"))
+            semplice, cerca = regole.modulo_nat(r) is not None, r["prefisso"] and r["prefisso"] + "IN="
+        else:
+            if rete not in d["conf"]["conf"].get("LANRANGE", "").split():
+                abort(404)
+            r = {"nome": f"Automatico per la LAN {rete}", "attiva": rete in automatiche, "pacchetti": automatiche.get(rete),
+                 "log": True, "testo": "", "azione": "", "verso": "uscita"}
+            semplice, cerca = False, f"{regole.AUTOMATICA}{rete} ifout "
+        voci, troppe = righe_di_log(periodo, cerca, lambda v: not n or regole.corrisponde(r, v))
+        return render_template("traffico.html", pagina="nat", d=d, r=r, n=n, nat=True, semplice=semplice, voci=voci, troppe=troppe,
+                               periodo=periodo, rete=rete, PERIODI=regole.PERIODI,
+                               origini=regole.primi(voci or [], "SRC"), destinazioni=regole.primi(voci or [], "DST"))
 
     @app.get("/nat/nuova/<tipo>")
     @serve_firewall

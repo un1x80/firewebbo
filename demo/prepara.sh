@@ -29,6 +29,8 @@ cat > "$D/bin/journalctl" <<A
 #!/bin/bash
 for i in 50 40 30 20 10; do t=\$(date -d "\$i seconds ago" +%FT%T%:z)
 echo "\$t fw kernel: ACCEPTED tcp 443 lan2wan : IN=ens18 OUT=ens19 SRC=10.0.0.\$i DST=93.184.216.34 LEN=60 PROTO=TCP SPT=5\${i}00 DPT=443"
+echo "\$t fw kernel: lan2wan : tv IN=ens18 OUT=ens19 SRC=10.0.0.66 DST=142.250.180.\$i LEN=60 PROTO=UDP SPT=6\${i}00 DPT=443"
+echo "\$t fw kernel: NAT POSTROUTING 10.0.0.0/24 ifout ens19: IN= OUT=ens19 SRC=10.0.0.\$i DST=93.184.216.34 LEN=60 PROTO=TCP SPT=5\${i}00 DPT=443"
 echo "\$t fw kernel: INPUT_DROP : IN=ens19 OUT= SRC=203.0.113.\$i DST=198.51.100.2 LEN=40 PROTO=TCP SPT=4\${i}00 DPT=23"; done
 A
 cat > "$D/bin/ssh" <<A

@@ -10,7 +10,7 @@
   <div class="destra"><a class="bottone" id="nuova" href="{{ url_for('regola_nuova') }}">Aggiungi regola</a></div>
 </form>
 <section class="pannello"><div class="scorri"><table>
-  <thead><tr><th class="numero">N.</th><th>Nome</th><th>Origine</th><th>Destinazione</th><th>Servizio</th><th>Azione</th><th>Log</th><th></th></tr></thead><tbody>
+  <thead><tr><th class="numero">N.</th><th>Nome</th><th>Origine</th><th>Destinazione</th><th>Servizio</th><th>Azione</th><th>Traffico</th><th>Log</th><th></th></tr></thead><tbody>
   {% for r in righe %}
   <tr data-gruppo="{{ r.zona }}/{{ r.catena }}" data-n="{{ r.n if r.tipo == 'rule' }}" id="r-{{ r.zona }}-{{ r.n or 'porte' }}" data-da="{{ r.zona_da }}" data-a="{{ r.zona_a }}" data-azione="{{ 'accept' if r.azione == 'accept' else ('blocca' if r.azione in AZIONI else '') }}" data-cerca="{{ r.nome }} {{ r.testo }} {{ r.zona }}">
     <td class="numero">{{ ordine(loop.index, r, url_for('sposta', zona=r.zona)) }}</td>
@@ -18,14 +18,18 @@
     <td>{{ zona(r.zona_da) }}<span class="indirizzo mono{{ ' intero' if r.da|length < 22 }}">{{ r.da or 'Qualsiasi' }}{% if r.sorgente %}, porta {{ r.sorgente }}{% endif %}</span></td>
     <td>{{ zona(r.zona_a) }}<span class="indirizzo mono{{ ' intero' if r.a|length < 22 }}">{{ r.a or 'Qualsiasi' }}</span></td>
     <td class="mono">{% if r.tipo == 'porte' %}{% for p, porte in r.gruppi %}<div>{{ p }} {{ porte|join(', ') }}</div>{% endfor %}{% elif r.proto %}{{ r.proto }} {{ r.porta or 'tutte le porte' }}{% elif r.tipo == 'rule' and not r.altro %}Tutti{% else %}—{% endif %}</td>
-    <td>{{ azione(r.azione) }}</td><td>{{ 'Sì' if r.log else '—' }}</td>
+    <td>{{ azione(r.azione) }}</td>
+    <td>{% if r.tipo == 'porte' %}{% set conti = r.conta_porte|map(attribute=2)|reject('none')|list %}<a href="{{ url_for('regola_traffico', zona=r.zona) }}" title="Connessioni accettate: vedi quali">{{ conti|sum|migliaia if conti else 'Vedi' }}</a>
+      {% elif r.tipo == 'rule' and r.attiva %}<a href="{{ url_for('regola_traffico', zona=r.zona, n=r.n) }}" title="{{ 'Connessioni accettate' if r.azione == 'accept' else 'Pacchetti' }}: vedi quali">{{ r.pacchetti|migliaia if r.pacchetti is not none else 'Vedi' }}</a>
+      {% elif r.tipo == 'rule' %}<span class="nota" title="Non è tra le regole caricate">Non attiva</span>{% else %}—{% endif %}</td>
+    <td>{{ 'Sì' if r.log else '—' }}</td>
     <td class="fine-riga">{% if r.tipo == 'porte' %}{{ matita(url_for('porte', zona=r.zona), 'Modifica le porte') }}
       {% elif r.tipo == 'rule' and '$' not in r.testo %}{{ matita(url_for('regola_modifica', zona=r.zona, n=r.n)) }}{% else %}{{ matita(url_for('file', nome=r.zona), 'Modifica nel file') }}{% endif %}
       {% if r.tipo == 'rule' %}{{ togli(url_for('togli', zona=r.zona), {'n': r.n, 'prima': r.testo}, 'Eliminare la regola «' ~ (r.nome or 'senza nome') ~ '»?') }}{% endif %}</td>
   </tr>{% endfor %}
-  <tr id="nessuna" hidden><td></td><td colspan="7" class="vuoto">Nessuna regola con questi filtri: quello che non è elencato viene scartato.</td></tr>
-  <tr class="fissa"><td class="numero"></td><td>Tutto il resto</td><td>Tutte le zone</td><td>Tutte le zone</td><td>Tutti</td><td>{{ azione('drop') }}</td><td></td><td></td></tr>
+  <tr id="nessuna" hidden><td></td><td colspan="8" class="vuoto">Nessuna regola con questi filtri: quello che non è elencato viene scartato.</td></tr>
+  <tr class="fissa"><td class="numero"></td><td>Tutto il resto</td><td>Tutte le zone</td><td>Tutte le zone</td><td>Tutti</td><td>{{ azione('drop') }}</td><td><a href="{{ url_for('log', filtro='_DROP') }}">Vedi</a></td><td>Sì</td><td></td></tr>
   </tbody></table></div></section>
-<p class="fondo nota"><span id="quante">{{ righe|length }} regole</span><span>Tra le stesse due zone vince la prima regola che corrisponde: cambia l'ordine con le frecce o trascinando il numero. Le porte aperte a tutti vengono sempre dopo le regole.</span></p>
+<p class="fondo nota"><span id="quante">{{ righe|length }} regole</span><span>Tra le stesse due zone vince la prima regola che corrisponde: cambia l'ordine con le frecce o trascinando il numero. Le porte aperte a tutti vengono sempre dopo le regole. Traffico: connessioni accettate o pacchetti bloccati da quando le regole sono state caricate; Applica riparte da zero.</span></p>
 {% else %}<section class="pannello"><p class="vuoto">Le regole tornano visibili quando il firewall risponde.</p></section>{% endif %}
 {% endblock %}
