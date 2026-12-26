@@ -486,6 +486,14 @@ class Pagine(unittest.TestCase):
         self.assertEqual(file.read_text(), "on|block|10.0.0.0/24|any|tcp|80|noquic|YouTube|UFFICIO\n")
         self.manda("/siti/togli", n="1", prima=prima(1))
         self.applica()
+        # una rete senza niente di bloccato non diventa una regola: si toglie, e la pagina lo dice
+        file.unlink()
+        ctl("dpi", "add", "VUOTA", "10.0.0.0/24", "0.0.0.0/0")
+        p = self.pagina("/dpi")
+        self.assertIn("<button>Togli</button>", p)
+        self.assertNotIn("Ogni rete diventa", p)
+        self.assertIn("non è nata nessuna regola", self.manda("/siti/trasforma").get_data(as_text=True))
+        self.assertNotIn("VUOTA", self.applica())
 
     def test_dpi(self):
         if self.ha("sites"):                                                                   # la pagina vecchia non c'è più

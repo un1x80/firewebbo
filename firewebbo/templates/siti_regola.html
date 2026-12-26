@@ -5,7 +5,7 @@
 <div class="barra"><h2>{{ 'Modifica regola' if cambio else 'Nuova regola' }} su siti e app</h2></div>
 <form method="post" action="{{ url_for('siti_salva') }}">{{ csrf_campo() }}{{ quale(cambio) }}
 <div class="griglia">
-  <section class="pannello largo12"><header><h2>Generale</h2></header><div class="dentro"><div class="coppia">{{ campo('Nome', 'nome', modulo.nome, 'niente social', 'required maxlength=40 pattern="[A-Za-z0-9][A-Za-z0-9 _.\-]*" title="Lettere senza accenti, numeri, spazi e _ . -" autofocus'|safe) }}
+  <section class="pannello largo12"><header><h2>Generale</h2></header><div class="dentro"><div class="coppia">{{ campo('Nome', 'nome', modulo.nome, 'niente social', 'required maxlength=40 pattern="[A-Za-z0-9][A-Za-z0-9 _.\\-]*" title="Lettere senza accenti, numeri, spazi e _ . -" autofocus'|safe) }}
     <fieldset class="scelte"><legend>Azione</legend><label class="spunta"><input type="radio" name="azione" value="block"{% if modulo.azione != 'alert' %} checked{% endif %}>Blocca</label><label class="spunta"><input type="radio" name="azione" value="alert"{% if modulo.azione == 'alert' %} checked{% endif %}>Segnala soltanto</label></fieldset></div>
     <label class="spunta"><input type="checkbox" name="accesa" value="1"{% if modulo.accesa %} checked{% endif %}>Regola accesa</label></div></section>
   <section class="pannello largo4"><header><h2>Origine</h2></header><div class="dentro">{{ campo('Indirizzi o reti', 'da', modulo.da, 'Tutti, o 10.0.0.0/24, 10.1.0.7') }}{{ campo('Tranne', 'da_no', modulo.da_no, 'Nessuno, o 10.0.0.5') }}</div></section>

@@ -682,7 +682,12 @@ def crea_app(cartella=None):
     @serve_firewall
     def siti_azione(azione):
         if azione == "trasforma":
-            cambia("Blocchi trasformati in regole", "", "sites", "convert", fatto="Fatto: ora sono regole, con lo stesso effetto. Premi Applica.")
+            if cambia("Blocchi di prima trasformati o tolti", "", "sites", "convert", fatto="Fatto. Premi Applica."):
+                try:
+                    if not collega(attuale()).esegui("sites")["rules"]:
+                        flash("Non c'era nessun sito bloccato: le reti controllate sono state tolte e non è nata nessuna regola.", "bene")
+                except ErroreFirewall:
+                    pass
         elif azione in ("accendi", "spegni", "togli"):
             nome, comando = {"accendi": ("Regola siti e app accesa", "on"), "spegni": ("Regola siti e app spenta", "off"), "togli": ("Regola siti e app eliminata", "del")}[azione]
             if n := ancora(lambda r: r["rules"], ["sites"]):
