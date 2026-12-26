@@ -1,14 +1,14 @@
 {% extends 'base.html' %}
 {% from '_pezzi.html' import icona with context %}
-{% block titolo %}Log del firewall{% endblock %}
+{% block titolo %}{{ _('Log del firewall') }}{% endblock %}
 {% block contenuto %}
-<form class="barra" method="get"><label>Periodo<select name="periodo">{% for k, v in PERIODI.items() %}<option value="{{ k }}"{% if k == periodo %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>
-  <label class="cerca">Cerca<input name="filtro" type="search" value="{{ filtro }}" maxlength="60" list="catene" placeholder="10.0.0.5, DROP, lan2wan"></label>
-  <datalist id="catene">{% for x in ('INPUT_DROP', 'FORWARD_DROP', 'OUTPUT_DROP', 'DROP', 'DOS_', 'state', 'icmp_good', 'bad_tcp_flags', 'POSTROUTING', 'PREROUTING') %}<option>{{ x }}</option>{% endfor %}{% for da in ZONE %}{% for a in ZONE %}<option value="{{ da }}2{{ a }}">Da {{ NOMI[da] }} a {{ NOMI[a] }}</option>{% endfor %}{% endfor %}</datalist>
-  <label class="spunta"><input type="checkbox" name="vivo" value="1"{% if dal_vivo %} checked{% endif %}>Aggiorna da solo</label><button data-attesa="">Cerca</button></form>
+<form class="barra" method="get"><label>{{ _('Periodo') }}<select name="periodo">{% for k, v in PERIODI.items() %}<option value="{{ k }}"{% if k == periodo %} selected{% endif %}>{{ _(v) }}</option>{% endfor %}</select></label>
+  <label class="cerca">{{ _('Cerca') }}<input name="filtro" type="search" value="{{ filtro }}" maxlength="60" list="catene" placeholder="10.0.0.5, DROP, lan2wan"></label>
+  <datalist id="catene">{% for x in ('INPUT_DROP', 'FORWARD_DROP', 'OUTPUT_DROP', 'DROP', 'DOS_', 'state', 'icmp_good', 'bad_tcp_flags', 'POSTROUTING', 'PREROUTING') %}<option>{{ x }}</option>{% endfor %}{% for da in ZONE %}{% for a in ZONE %}<option value="{{ da }}2{{ a }}">{{ _('Da {p1} a {p2}', p1=NOMI[da], p2=NOMI[a]) }}</option>{% endfor %}{% endfor %}</datalist>
+  <label class="spunta"><input type="checkbox" name="vivo" value="1"{% if dal_vivo %} checked{% endif %}>{{ _('Aggiorna da solo') }}</label><button data-attesa="">{{ _('Cerca') }}</button></form>
 <section class="pannello"{% if dal_vivo %} data-ricarica="5"{% endif %}>
-  {% if voci %}<div class="scorri"><table class="fitta"><thead><tr><th>Ora</th><th>Esito</th><th>Regola</th><th>Entra</th><th>Esce</th><th>Origine</th><th>Destinazione</th><th>Protocollo</th></tr></thead><tbody class="mono">
-  {% for v in voci %}<tr title="{{ v.riga }}"><td>{{ v.ora }}</td><td>{% if v.scartato %}<span class="stato male">{{ icona('no') }}Scartato</span>{% elif 'ACCEPT' in v.motivo %}<span class="stato bene">{{ icona('si') }}Accettato</span>{% else %}—{% endif %}</td><td>{{ v.motivo or '—' }}</td><td>{{ v.IN or '—' }}</td><td>{{ v.OUT or '—' }}</td><td>{{ v.SRC }}{{ ':' ~ v.SPT if v.SPT }}</td><td>{{ v.DST }}{{ ':' ~ v.DPT if v.DPT }}</td><td>{{ v.PROTO }}</td></tr>{% endfor %}</tbody></table></div>
-  {% else %}<p class="vuoto">{{ 'Nessuna riga in questo periodo.' if d.log else 'I log tornano visibili quando il firewall risponde.' }}</p>{% endif %}</section>
-{% if voci %}<p class="fondo nota">{{ voci|length }} righe, le più recenti in alto{{ '. Se ne mostrano al massimo 500' if voci|length >= 500 }}.</p>{% endif %}
+  {% if voci %}<div class="scorri"><table class="fitta"><thead><tr><th>{{ _('Ora') }}</th><th>{{ _('Esito') }}</th><th>{{ _('Regola') }}</th><th>{{ _('Entra') }}</th><th>{{ _('Esce') }}</th><th>{{ _('Origine') }}</th><th>{{ _('Destinazione') }}</th><th>{{ _('Protocollo') }}</th></tr></thead><tbody class="mono">
+  {% for v in voci %}<tr title="{{ v.riga }}"><td>{{ v.ora }}</td><td>{% if v.scartato %}<span class="stato male">{{ icona('no') }}{{ _('Scartato') }}</span>{% elif 'ACCEPT' in v.motivo %}<span class="stato bene">{{ icona('si') }}{{ _('Accettato') }}</span>{% else %}—{% endif %}</td><td>{{ v.motivo or '—' }}</td><td>{{ v.IN or '—' }}</td><td>{{ v.OUT or '—' }}</td><td>{{ v.SRC }}{{ ':' ~ v.SPT if v.SPT }}</td><td>{{ v.DST }}{{ ':' ~ v.DPT if v.DPT }}</td><td>{{ v.PROTO }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="vuoto">{{ _('Nessuna riga in questo periodo.') if d.log else _('I log tornano visibili quando il firewall risponde.') }}</p>{% endif %}</section>
+{% if voci %}<p class="fondo nota">{{ _('{p1} righe, le più recenti in alto{p2}.', p1=(voci|length), p2=(_('. Se ne mostrano al massimo 500') if voci|length >= 500)) }}</p>{% endif %}
 {% endblock %}

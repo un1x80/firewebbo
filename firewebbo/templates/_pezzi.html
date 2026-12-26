@@ -5,12 +5,12 @@
 {% macro csrf_campo() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
 
 {# Cestino con conferma #}
-{% macro togli(dove, campi, domanda, conferma='Elimina') %}<details class="tendina"><summary class="quadro" title="{{ conferma }}" aria-label="{{ conferma }}">{{ icona('cestino') }}</summary><div><form class="chiedi" method="post" action="{{ dove }}">{{ csrf_campo() }}{% for k, v in campi.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<span>{{ domanda }}</span><button class="pericolo">{{ conferma }}</button></form></div></details>{% endmacro %}
+{% macro togli(dove, campi, domanda, conferma=_('Elimina')) %}<details class="tendina"><summary class="quadro" title="{{ conferma }}" aria-label="{{ conferma }}">{{ icona('cestino') }}</summary><div><form class="chiedi" method="post" action="{{ dove }}">{{ csrf_campo() }}{% for k, v in campi.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}<span>{{ domanda }}</span><button class="pericolo">{{ conferma }}</button></form></div></details>{% endmacro %}
 
 {# Numero della regola con le frecce per spostarla. Con il mouse si può anche trascinare: pagina.js usa il modulo delle frecce #}
-{% macro ordine(numero, r, dove) %}<div class="ordine"{% if r.su or r.giu %} draggable="true" title="Trascina per cambiare l'ordine"{% endif %}><span>{{ numero }}</span>{% if r.su or r.giu %}<form method="post" action="{{ dove }}">{{ csrf_campo() }}<input type="hidden" name="n" value="{{ r.n }}"><input type="hidden" name="prima" value="{{ r.testo }}">{% for verso, posto, testo in (('su', r.su, 'Sposta su'), ('giu', r.giu, 'Sposta giù')) %}<button class="quadro" name="posto" value="{{ posto or '' }}" data-attesa="" title="{{ testo }}" aria-label="{{ testo }}"{% if not posto %} disabled{% endif %}>{{ icona(verso) }}</button>{% endfor %}</form>{% endif %}</div>{% endmacro %}
+{% macro ordine(numero, r, dove) %}<div class="ordine"{% if r.su or r.giu %} draggable="true" title="{{ _("Trascina per cambiare l'ordine") }}"{% endif %}><span>{{ numero }}</span>{% if r.su or r.giu %}<form method="post" action="{{ dove }}">{{ csrf_campo() }}<input type="hidden" name="n" value="{{ r.n }}"><input type="hidden" name="prima" value="{{ r.testo }}">{% for verso, posto, testo in (('su', r.su, _('Sposta su')), ('giu', r.giu, _('Sposta giù'))) %}<button class="quadro" name="posto" value="{{ posto or '' }}" data-attesa="" title="{{ testo }}" aria-label="{{ testo }}"{% if not posto %} disabled{% endif %}>{{ icona(verso) }}</button>{% endfor %}</form>{% endif %}</div>{% endmacro %}
 
-{% macro matita(dove, cosa='Modifica') %}<a class="quadro" href="{{ dove }}" title="{{ cosa }}" aria-label="{{ cosa }}">{{ icona('matita') }}</a>{% endmacro %}
+{% macro matita(dove, cosa=_('Modifica')) %}<a class="quadro" href="{{ dove }}" title="{{ cosa }}" aria-label="{{ cosa }}">{{ icona('matita') }}</a>{% endmacro %}
 
 {# Dice al server quale regola cambiare e com'era quando si è aperto il modulo #}
 {% macro quale(cambio) %}{% if cambio %}<input type="hidden" name="n" value="{{ cambio.n }}"><input type="hidden" name="prima" value="{{ cambio.testo }}">{% endif %}{% endmacro %}
@@ -18,23 +18,23 @@
 {% macro campo(etichetta, nome, valore='', esempio='', altro='') %}<label>{{ etichetta }}<input name="{{ nome }}" value="{{ valore or '' }}" placeholder="{{ esempio }}" {{ altro }}></label>{% endmacro %}
 
 {# Un indirizzo, o i paesi di una regola: pagina.js scrive i nomi al posto delle sigle #}
-{% macro luogo(x) %}{% if x.startswith('geo:') %}{% set tranne, codici = x|paesi %}{{ 'Tutti tranne' if tranne else 'Solo' }} <span data-paesi="{{ codici|join(',') }}">{{ codici|join(', ') }}</span>{% else %}{{ x or 'Qualsiasi' }}{% endif %}{% endmacro %}
+{% macro luogo(x) %}{% if x.startswith('geo:') %}{% set tranne, codici = x|paesi %}{{ _('Tutti tranne') if tranne else _('Solo') }} <span data-paesi="{{ codici|join(',') }}">{{ codici|join(', ') }}</span>{% else %}{{ x or _('Qualsiasi') }}{% endif %}{% endmacro %}
 
 {# Indirizzo oppure paesi. Dalla parte di internet si può scegliere il paese: "guarda" è il campo che dice da che parte si è, "wan" i valori buoni #}
 {% macro da_dove(etichetta, nome, valore, guarda, wan) %}{% set valore = valore or '' %}{% set geo = valore.startswith('geo:') %}{% set tranne, codici = valore|paesi if geo else (false, []) %}
 <div class="da-dove" data-guarda="{{ guarda }}" data-wan="{{ wan }}">
-  {% if d.geo and (d.geo.enabled or geo) %}<label class="modo">Paese<select name="{{ nome }}_modo"><option value="">Tutti, o un indirizzo</option><option value="solo"{% if geo and not tranne %} selected{% endif %}>Solo alcuni paesi</option><option value="tranne"{% if tranne %} selected{% endif %}>Tutti tranne alcuni paesi</option></select></label>
-  <label class="quali">Quali paesi<input name="{{ nome }}_paesi" value="{{ codici|join(', ') }}" placeholder="IT, FR" maxlength="120"></label>{% endif %}
-  {{ campo(etichetta, nome, '' if geo else valore, 'Qualsiasi') }}
-  {% if d.geo and not d.geo.enabled %}<p class="nota modo">{{ 'Il GeoIP è spento: questa regola non funziona finché non lo accendi.' if geo else 'Per scegliere un paese' }} <a href="{{ url_for('geo') }}">{{ 'Accendi il GeoIP' if geo else 'accendi il GeoIP' }}</a></p>{% endif %}
+  {% if d.geo and (d.geo.enabled or geo) %}<label class="modo">{{ _('Paese') }}<select name="{{ nome }}_modo"><option value="">{{ _('Tutti, o un indirizzo') }}</option><option value="solo"{% if geo and not tranne %} selected{% endif %}>{{ _('Solo alcuni paesi') }}</option><option value="tranne"{% if tranne %} selected{% endif %}>{{ _('Tutti tranne alcuni paesi') }}</option></select></label>
+  <label class="quali">{{ _('Quali paesi') }}<input name="{{ nome }}_paesi" value="{{ codici|join(', ') }}" placeholder="IT, FR" maxlength="120"></label>{% endif %}
+  {{ campo(etichetta, nome, '' if geo else valore, _('Qualsiasi')) }}
+  {% if d.geo and not d.geo.enabled %}<p class="nota modo">{{ _('Il GeoIP è spento: questa regola non funziona finché non lo accendi.') if geo else _('Per scegliere un paese') }} <a href="{{ url_for('geo') }}">{{ _('Accendi il GeoIP') if geo else _('accendi il GeoIP') }}</a></p>{% endif %}
 </div>{% endmacro %}
 {% macro elenco_paesi() %}{% if d.paesi %}<datalist id="paesi">{% for p in d.paesi.countries %}<option value="{{ p.name }}" data-codice="{{ p.code }}">{{ p.code }}</option>{% endfor %}</datalist>{% endif %}{% endmacro %}
 
-{% macro protocollo(scelto='') %}<label>Protocollo<select name="proto"><option value="tcp">TCP</option><option value="udp"{% if scelto == 'udp' %} selected{% endif %}>UDP</option></select></label>{% endmacro %}
+{% macro protocollo(scelto='') %}<label>{{ _('Protocollo') }}<select name="proto"><option value="tcp">TCP</option><option value="udp"{% if scelto == 'udp' %} selected{% endif %}>UDP</option></select></label>{% endmacro %}
 
 {% macro scegli_zona(etichetta, nome, scelta, vuota='', altro='') %}<label>{{ etichetta }}<select name="{{ nome }}" {{ altro }}>{% if vuota %}<option value="">{{ vuota }}</option>{% endif %}{% for z in ZONE %}<option value="{{ z }}"{% if z == scelta %} selected{% endif %}>{{ NOMI[z] }}</option>{% endfor %}</select></label>{% endmacro %}
 
-{% macro azione(a) %}{% if a == 'accept' %}<span class="stato bene">{{ icona('si') }}Accetta</span>{% elif a in AZIONI %}<span class="stato male">{{ icona('no') }}{{ AZIONI[a] }}</span>{% else %}<span class="stato medio">{{ icona('occhio') }}Altro</span>{% endif %}{% endmacro %}
+{% macro azione(a) %}{% if a == 'accept' %}<span class="stato bene">{{ icona('si') }}{{ _('Accetta') }}</span>{% elif a in AZIONI %}<span class="stato male">{{ icona('no') }}{{ _(AZIONI[a]) }}</span>{% else %}<span class="stato medio">{{ icona('occhio') }}{{ _('Altro') }}</span>{% endif %}{% endmacro %}
 
 {# Torna a una versione della configurazione, con conferma #}
-{% macro ripristina(n) %}<details class="tendina"><summary class="bottone secondario">Ripristina</summary><div><form class="chiedi" method="post" action="{{ url_for('versione_ripristina', n=n) }}">{{ csrf_campo() }}<span>Rimettere i file della versione {{ n }}? Quelli di oggi restano tra le versioni. Le regole cambiano solo con Applica; i siti bloccati senza una regola, se ce ne sono, cambiano subito.</span><button class="pericolo">Ripristina la versione {{ n }}</button></form></div></details>{% endmacro %}
+{% macro ripristina(n) %}<details class="tendina"><summary class="bottone secondario">{{ _('Ripristina') }}</summary><div><form class="chiedi" method="post" action="{{ url_for('versione_ripristina', n=n) }}">{{ csrf_campo() }}<span>{{ _('Rimettere i file della versione {p1}? Quelli di oggi restano tra le versioni. Le regole cambiano solo con Applica; i siti bloccati senza una regola, se ce ne sono, cambiano subito.', p1=n) }}</span><button class="pericolo">{{ _('Ripristina la versione {p1}', p1=n) }}</button></form></div></details>{% endmacro %}

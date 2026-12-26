@@ -10,6 +10,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
+from .lingua import N
+
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}")
 
 
@@ -28,7 +30,7 @@ class Firewall:
     def esegui(self, *argomenti, attesa=45):
         argomenti = [str(a) for a in argomenti]
         if any(ord(c) < 32 for a in argomenti for c in a):
-            raise ErroreFirewall("Caratteri non validi.")
+            raise ErroreFirewall(N("Caratteri non validi."))
         comando = [
             "ssh", "-T", "-i", str(self.cartella / "id_ed25519"), "-p", str(self.porta),
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=5",
@@ -39,31 +41,31 @@ class Firewall:
         try:
             esito = subprocess.run(comando, capture_output=True, text=True, timeout=attesa, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
-            raise NonRaggiungibile("Il firewall non ha risposto in tempo.") from None
+            raise NonRaggiungibile(N("Il firewall non ha risposto in tempo.")) from None
         try:
             risposta = json.loads(esito.stdout)
         except ValueError:
             raise NonRaggiungibile(spiega(esito.stderr)) from None
         if not risposta.get("ok"):
-            raise ErroreFirewall(risposta.get("error", "Errore sconosciuto."))
+            raise ErroreFirewall(risposta.get("error", N("Errore sconosciuto.")))
         return risposta
 
 
 def spiega(errore):
     """Errori di ssh in parole semplici."""
-    casi = (("REMOTE HOST IDENTIFICATION HAS CHANGED", "L'impronta SSH del firewall è cambiata: se è una macchina "
-             "nuova allo stesso indirizzo, toglila e aggiungila di nuovo in Firewall collegati."),
-            ("Permission denied", "Il firewall rifiuta la chiave: aggiungi la riga mostrata in Firewall collegati."),
-            ("timed out", "Il firewall non risponde: spento, irraggiungibile o SSH chiuso."),
-            ("refused", "SSH rifiutato: il servizio è fermo o la porta è sbagliata."),
-            ("No route", "Nessuna strada per raggiungere il firewall."),
-            ("resolve", "Il nome del firewall non esiste nel DNS."),
-            ("No such file", "Sul firewall manca firewallo-ctl: serve Firewallo 27.1."))
+    casi = (("REMOTE HOST IDENTIFICATION HAS CHANGED", N("L'impronta SSH del firewall è cambiata: se è una macchina "
+             "nuova allo stesso indirizzo, toglila e aggiungila di nuovo in Firewall collegati.")),
+            ("Permission denied", N("Il firewall rifiuta la chiave: aggiungi la riga mostrata in Firewall collegati.")),
+            ("timed out", N("Il firewall non risponde: spento, irraggiungibile o SSH chiuso.")),
+            ("refused", N("SSH rifiutato: il servizio è fermo o la porta è sbagliata.")),
+            ("No route", N("Nessuna strada per raggiungere il firewall.")),
+            ("resolve", N("Il nome del firewall non esiste nel DNS.")),
+            ("No such file", N("Sul firewall manca firewallo-ctl: serve Firewallo 27.1.")))
     for pezzo, testo in casi:
         if pezzo in errore:
             return testo
     ultime = [r for r in errore.strip().splitlines() if r.strip()]
-    return ultime[-1] if ultime else "Il firewall ha dato una risposta che non capisco."
+    return ultime[-1] if ultime else N("Il firewall ha dato una risposta che non capisco.")
 
 
 def crea_chiave(cartella):

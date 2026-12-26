@@ -1,10 +1,10 @@
 {% extends 'base.html' %}
 {% from '_pezzi.html' import csrf_campo, zona with context %}
-{% block titolo %}Porte aperte a tutti{% endblock %}
+{% block titolo %}{{ _('Porte aperte a tutti') }}{% endblock %}
 {% block contenuto %}{% set da, a = separa(scelta) %}{% set z = d.zone.get(scelta) %}
-{% if z %}<form method="post">{{ csrf_campo() }}<input type="hidden" name="prima" value="{{ prima }}"><section class="pannello"><header><h2>Porte aperte a tutti</h2></header><div class="dentro">
-  <p>Da {{ zona(da) }} verso {{ zona(a) }}, per qualsiasi indirizzo.</p>
-  {% for p in ('TCP', 'UDP') %}<label>Porte {{ p }}, separate da spazio o virgola<input class="mono" name="{{ p|lower }}" value="{{ modulo.get(p|lower, z.porte|selectattr(0, 'equalto', p)|map(attribute=1)|join(' ')) }}" placeholder="80 443 8000-8010"></label>{% endfor %}</div></section>
-  <div class="fondo"><button>Salva</button><a class="bottone secondario" href="{{ url_for('regole_inizio') }}">Annulla</a></div></form>
-{% else %}<section class="pannello"><p class="vuoto">Le porte tornano visibili quando il firewall risponde.</p></section>{% endif %}
+{% if z %}<form method="post">{{ csrf_campo() }}<input type="hidden" name="prima" value="{{ prima }}"><section class="pannello"><header><h2>{{ _('Porte aperte a tutti') }}</h2></header><div class="dentro">
+  <p>{{ _('Da {p1} verso {p2}, per qualsiasi indirizzo.', p1=zona(da), p2=zona(a)) }}</p>
+  {% for p in ('TCP', 'UDP') %}<label>{{ _('Porte {p1}, separate da spazio o virgola', p1=p) }}<input class="mono" name="{{ p|lower }}" value="{{ modulo.get(p|lower, z.porte|selectattr(0, 'equalto', p)|map(attribute=1)|join(' ')) }}" placeholder="80 443 8000-8010"></label>{% endfor %}</div></section>
+  <div class="fondo"><button>{{ _('Salva') }}</button><a class="bottone secondario" href="{{ url_for('regole_inizio') }}">{{ _('Annulla') }}</a></div></form>
+{% else %}<section class="pannello"><p class="vuoto">{{ _('Le porte tornano visibili quando il firewall risponde.') }}</p></section>{% endif %}
 {% endblock %}

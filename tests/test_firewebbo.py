@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 import firewebbo
-from firewebbo import db, regole
+from firewebbo import db, lingua, regole
 from firewebbo.firewall import HOST
 from werkzeug.security import generate_password_hash
 
@@ -200,6 +200,40 @@ class Pagine(unittest.TestCase):
         prima = self.file("lan2wan")
         self.assertEqual(self.c.post("/regole/lan2wan/aggiungi", data={"proto": "tcp", "porta": "1"}).status_code, 400)
         self.assertEqual(self.file("lan2wan"), prima)
+
+    def test_in_inglese_non_resta_italiano(self):
+        """Apre tutte le pagine in inglese: nessun testo, titolo o etichetta deve essere rimasto in italiano."""
+        self.addCleanup(self.manda, "/lingua", lingua="it")
+        self.addCleanup(self.manda, "/rete", LANG="it")
+        self.manda("/rete", LANG="en")                          # i messaggi che arrivano da Firewallo
+        self.pagina("/")
+        self.manda("/regole/lan2wan/aggiungi", proto="tcp", porta="443", nome="prova lingua", azione="accept")
+        self.manda("/lingua", lingua="en")
+        en = lingua.TESTI["en"]
+        italiani = {k for k, v in en.items() if k not in en.values()}
+        parole = re.compile(r"\b(che|non|della|delle|degli|dalla|dal|nella|sono|quando|regole|regola|porta|indirizzo|più|è|così|senza|con)\b", re.I)
+        miei = re.compile("^(prova lingua|gestionale|niente social|sito web)$")      # nomi di regole: dati, non testi
+        aperte, coda, rimasti = set(), ["/"], set()
+        while coda:
+            dove = coda.pop()
+            r = self.c.get(dove, follow_redirects=True)
+            if r.status_code != 200 or not r.mimetype.startswith("text/html"):
+                continue
+            p = r.get_data(as_text=True)
+            for x in re.findall(r'href="(/[^"#]*)', p):
+                x = html.unescape(x)
+                forma = re.sub(r"\d+", "0", x.split("?")[0]) + "?" + ",".join(re.findall(r"(\w+)=", x))
+                if forma not in aperte and not x.startswith(("/static", "/file")):
+                    aperte.add(forma)
+                    coda.append(x)
+            p = re.sub(r"<(pre|textarea|script|code)\b.*?</\1>|<[^>]*class=\"[^\"]*mono[^>]*>[^<]*", "", p, flags=re.S)
+            p = re.sub(r'<button[^>]*lang="it".*?</button>', "", p, flags=re.S)
+            visti = re.findall(r">([^<]+)<", p) + re.findall(r'(?:title|aria-label|placeholder|data-attesa)="([^"]+)"', p)
+            for v in {html.unescape(x).strip() for x in visti}:
+                if v and not miei.search(v) and (v in italiani or parole.search(v)):
+                    rimasti.add((v, dove))
+        self.assertEqual("\n".join(f"{d}: {v}" for v, d in sorted(rimasti)), "")
+        self.assertGreater(len(aperte), 25)
 
     def test_troppi_tentativi(self):
         self.manda("/esci")
@@ -480,7 +514,7 @@ class Pagine(unittest.TestCase):
         ctl = lambda *c: subprocess.run(["ssh", "demo", "--", shlex.join(c)], check=True, capture_output=True)
         ctl("dpi", "add", "UFFICIO", "10.0.0.0/24", "0.0.0.0/0", "tcp", "port", "80", "noquic")
         ctl("dpi", "block", "YouTube")
-        self.assertIn("<b>YouTube</b>: bloccato per il traffico di <b>UFFICIO</b>", self.pagina("/dpi"))
+        self.assertIn("Blocco di <b>YouTube</b> per il traffico di <b>UFFICIO</b>", self.pagina("/dpi"))
         p = self.manda("/siti/trasforma").get_data(as_text=True)
         self.assertNotIn("Blocchi fatti prima", p)
         self.assertEqual(file.read_text(), "on|block|10.0.0.0/24|any|tcp|80|noquic|YouTube|UFFICIO\n")
@@ -616,6 +650,109 @@ class Pagine(unittest.TestCase):
         self.assertNotIn("via 10.0.0.254", self.pagina("/rotte"))
         self.assertIn("Rotta tolta", self.pagina("/registro"))
 
+    def test_sdwan(self):
+        p = self.pagina("/sdwan")
+        if not self.ha("sdwan"):
+            self.assertIn("non ha ancora SD-WAN", p)
+            return
+        if not self.ha("sdwan_rule"):
+            self.assertIn("non ha ancora i profili", p)
+            return
+        def prima(dove, n=0):
+            return html.unescape(re.findall(r'name="prima" value="([^"]*)"', self.pagina(dove))[n])
+        def manda(dove, **k):
+            return self.manda(dove, **k).get_data(as_text=True)
+        def righe(nome):
+            f = self.d / "etc/firewallo/route" / nome
+            return [r for r in f.read_text().splitlines() if r and r[0] != "#"]
+        # Due linee, e un conntrack finto se su questo PC manca
+        subprocess.run(["nsenter", "-t", (self.d / "rete.pid").read_text().strip(), "-U", "-n", "--preserve-credentials", "bash", "-c",
+                        "PATH=$PATH:/usr/sbin; ip link add ens22 type bridge && ip addr add 192.168.0.2/24 dev ens22 && ip link set ens22 up"], check=True)
+        finto = self.d / "bin/conntrack"
+        finto.write_text("#!/bin/bash\n")
+        finto.chmod(0o755)
+        self.manda("/rete", zona_ens22="WANIF")
+        self.assertIn("Nessuna linea", p)
+        self.assertIn("servono almeno due linee", p)
+        self.assertNotIn("/sdwan/regola/nuova", p)
+        p = manda("/sdwan/linea", nome="fibra", interfaccia="ens18", nota="di prova")                 # ens18 è LAN: rifiutata
+        self.assertIn('class="avviso male"', p)
+        self.assertIn('value="di prova"', p)                                                       # il modulo resta compilato
+        p = manda("/sdwan/linea", nome="fibra", interfaccia="ens19", gateway="198.51.100.1", nota="principale")
+        self.assertIn("SD-WAN spento</span>", p)
+        manda("/sdwan/linea", nome="riserva", interfaccia="ens22", gateway="192.168.0.254", prova="9.9.9.9 8.8.4.4")
+        self.assertEqual(righe("lines"), ["fibra ens19 via 198.51.100.1 # principale", "riserva ens22 via 192.168.0.254 check 9.9.9.9,8.8.4.4"])
+        self.assertEqual(self.manda("/sdwan", come="boh").status_code, 400)
+        self.assertIn("parte solo quando premi Applica", manda("/sdwan", come="failover"))
+        # Profili
+        p = manda("/sdwan/profilo", nome="voce", come="jitter", linea=["fibra", "fibra"], peso=["", ""], latenza="150")
+        self.assertIn("twice", p)
+        self.assertRegex(p, r'value="jitter" checked')
+        p = manda("/sdwan/profilo", nome="voce", come="jitter", linea=["riserva", "fibra"], peso=["3", "1"], latenza="150", persi="0", nota="telefoni")
+        self.assertIn("La più regolare", p)
+        self.assertIn("persi fino al 0%", p)
+        manda("/sdwan/profilo", nome="web", come="balance", linea=["fibra", "riserva"], peso=["3", ""])
+        self.assertEqual(righe("profiles"), ["voce jitter riserva,fibra max-latency 150 max-loss 0 # telefoni", "web balance fibra:3,riserva"])
+        p = self.pagina("/sdwan/profilo/2")
+        self.assertRegex(p, r'name="nome" value="web"[^>]*readonly')
+        self.assertIn('name="peso" value="3"', p)
+        manda("/sdwan/profilo", n="2", prima=prima("/sdwan/profilo/2"), nome="altro", come="first", linea=["riserva", ""], peso=["3", ""])
+        self.assertEqual(righe("profiles")[1], "web first riserva")
+        # Regole
+        self.assertIn('class="avviso male"', manda("/sdwan/regola", usa="voce", porte="80"))        # porte senza protocollo
+        manda("/sdwan/regola", usa="voce", entra="lan", proto="udp", porte="5060, 10000-20000", nota="chiamate")
+        p = manda("/sdwan/regola", usa="riserva", da="10.0.0.5 10.0.0.6", a="!10.0.0.0/8", dscp="46", solo="1", nota="ospiti")
+        self.assertIn("altrimenti blocca", p)
+        self.assertEqual(righe("rules"), ["voce in lan udp 5060,10000-20000 # chiamate", "riserva from 10.0.0.5,10.0.0.6 to !10.0.0.0/8 dscp 46 only # ospiti"])
+        p = self.pagina("/sdwan/regola/2")
+        for x in ('value="46"', 'name="solo" value="1" checked', 'value="!10.0.0.0/8"', "<option selected>riserva</option>"):
+            self.assertIn(x, p)
+        manda("/sdwan/regola", n="2", prima=prima("/sdwan/regola/2"), usa="web", proto="icmp", nota="ping")
+        self.assertEqual(righe("rules")[1], "web icmp # ping")
+        self.assertIn("Intanto l&#39;elenco è cambiato", manda("/sdwan/regola/togli", n="1", prima="x"))
+        manda("/sdwan/regola/sposta", n="2", prima=prima("/sdwan/regola/2"), posto="1")
+        self.assertEqual([r.split()[0] for r in righe("rules")], ["web", "voce"])
+        self.assertIn('class="avviso male"', manda("/sdwan/profilo/togli", n="1", prima=prima("/sdwan/profilo/1")))   # lo usa una regola
+        self.assertEqual(len(righe("profiles")), 2)
+        for dove in ("/sdwan/boh/nuova", "/sdwan/linea/9/9"):
+            self.assertEqual(self.c.get(dove).status_code, 404)
+        self.assertEqual(self.manda("/sdwan/profilo/sposta", n="1", prima="x", posto="2").status_code, 404)
+        # Applicate: il servizio qui non c'è, il suo stato lo scrive la prova
+        self.assertIn('comment "SDWAN rule 1"', self.applica())
+        p = self.pagina("/sdwan")
+        self.assertIn("Attiva</span>", p)
+        self.assertIn("Controllo in corso", p)
+        self.assertNotIn("Da applicare", p)
+        ora = int(time.time())
+        (self.d / "run/firewallo/sdwan.state").write_text(f"1|fibra|ens19|down|{ora}|||100\n2|riserva|ens22|up|{ora}|51.6|3.2|0.0\n")
+        p = self.pagina("/sdwan")
+        for x in ("Non risponde", "Funziona", "52 ms", "3 ms", "100%"):
+            self.assertIn(x, p)
+        manda("/sdwan/linea/sposta", n="2", prima=prima("/sdwan/linea/2"), posto="1")
+        self.assertEqual([r.split()[0] for r in righe("lines")], ["riserva", "fibra"])
+        # Una riga sbagliata si vede e non rompe la pagina
+        with (self.d / "etc/firewallo/route/rules").open("a") as f:
+            f.write("fantasma in lan\n")
+        p = self.pagina("/sdwan")
+        self.assertIn("Riga sbagliata", p)
+        self.assertIn('href="/file/rules"', p)
+        self.assertIn("fantasma in lan", self.pagina("/file/rules"))
+        self.assertIn("si modifica solo nel file", self.pagina("/sdwan/regola/3"))
+        # Anche in inglese
+        self.manda("/lingua", lingua="en")
+        self.assertIn("Traffic rules", self.pagina("/sdwan"))
+        self.manda("/lingua", lingua="it")
+        # Si rimette tutto com'era
+        subprocess.run(["sed", "-i", "/^fantasma/d", str(self.d / "etc/firewallo/route/rules")], check=True)
+        for tipo, quante in (("regola", 2), ("profilo", 2), ("linea", 2)):
+            for _ in range(quante):
+                manda(f"/sdwan/{tipo}/togli", n="1", prima=prima(f"/sdwan/{tipo}/1"))
+        self.assertEqual(righe("rules") + righe("profiles") + righe("lines"), [])
+        self.assertIn("continua a funzionare", manda("/sdwan", come="off"))
+        self.manda("/rete", zona_ens22="")
+        self.assertNotIn("SDWAN", self.applica())
+        self.assertIn("Regola SD-WAN aggiunta", self.pagina("/registro"))
+
     def test_paesi(self):
         p = self.pagina("/geo")
         if not self.ha("geo"):
@@ -678,7 +815,7 @@ class Pagine(unittest.TestCase):
         self.assertEqual(p.count('title="Modifica"'), 4)
         p = self.manda("/geo/spegni").get_data(as_text=True)
         self.assertIn("quando premi Applica", p)
-        self.assertIn("4 regole per paese sono scritte", p)
+        self.assertIn("Regole per paese scritte: 4", p)
         self.assertNotIn("@geo", self.applica())
         self.assertIn("questa regola non funziona", self.pagina(f"/regole/wan2fw/{n}"))
         # via tutto, per le altre prove

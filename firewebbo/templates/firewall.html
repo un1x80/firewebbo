@@ -1,16 +1,16 @@
 {% extends 'base.html' %}
 {% from '_pezzi.html' import csrf_campo, togli, campo with context %}
-{% block titolo %}Firewall collegati{% endblock %}
+{% block titolo %}{{ _('Firewall collegati') }}{% endblock %}
 {% block contenuto %}
 <div class="griglia">
-<section class="pannello largo8"><header><h2>Firewall</h2></header>{% if firewall_tutti %}<table><thead><tr><th>Nome</th><th>Indirizzo</th><th></th></tr></thead><tbody>{% for f in firewall_tutti %}
-  <tr><td><b>{{ f.nome }}</b></td><td class="mono">{{ f.host }}:{{ f.porta }}</td><td class="fine-riga">{% if fw and f.id == fw.id %}<span class="spia bene">In uso</span>{% else %}<form method="post" action="{{ url_for('firewall_azione', numero=f.id, azione='scegli') }}">{{ csrf_campo() }}<button class="secondario">Usa</button></form>{% endif %}
-    {{ togli(url_for('firewall_azione', numero=f.id, azione='togli'), {}, 'Scollegare «' ~ f.nome ~ '»? Le sue regole non cambiano.', 'Scollega') }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="vuoto">Nessun firewall: aggiungi il primo.</p>{% endif %}</section>
-<section class="pannello largo4"><header><h2>Collega un firewall</h2></header><form class="dentro" method="post" action="{{ url_for('firewall_aggiungi') }}">{{ csrf_campo() }}
-  {{ campo('Nome', 'nome', '', 'Sede', 'required maxlength=40') }}{{ campo('Indirizzo', 'host', '', '10.0.0.1', 'required') }}<label>Porta SSH<input name="porta" type="number" min="1" max="65535" value="22"></label><div><button>Collega</button></div></form></section>
-<section class="pannello largo12"><header><h2>Chiave da mettere sul firewall</h2></header><div class="dentro">
-  <p>Aggiungi questa riga a <code>/root/.ssh/authorized_keys</code> del firewall. Serve Firewallo 27.1 o successivo.</p>
-  <textarea class="mono" readonly rows="3" aria-label="Riga per authorized_keys">{{ riga_chiave }}</textarea>
-  <p class="nota">La chiave lancia solo <code>firewallo-ctl</code>, ma da lì si cambiano file eseguiti da root: <b>chi entra in Firewebbo comanda il firewall</b>.<br>Per togliere la modifica dei file e il ripristino dei backup scrivi <code>FIREWALLO_CTL_EDIT=no xargs</code> al posto di <code>xargs</code>.</p></div></section>
+<section class="pannello largo8"><header><h2>Firewall</h2></header>{% if firewall_tutti %}<table><thead><tr><th>{{ _('Nome') }}</th><th>{{ _('Indirizzo') }}</th><th></th></tr></thead><tbody>{% for f in firewall_tutti %}
+  <tr><td><b>{{ f.nome }}</b></td><td class="mono">{{ f.host }}:{{ f.porta }}</td><td class="fine-riga">{% if fw and f.id == fw.id %}<span class="spia bene">{{ _('In uso') }}</span>{% else %}<form method="post" action="{{ url_for('firewall_azione', numero=f.id, azione='scegli') }}">{{ csrf_campo() }}<button class="secondario">{{ _('Usa') }}</button></form>{% endif %}
+    {{ togli(url_for('firewall_azione', numero=f.id, azione='togli'), {}, _('Scollegare «{p1}»? Le sue regole non cambiano.', p1=f.nome), _('Scollega')) }}</td></tr>{% endfor %}</tbody></table>{% else %}<p class="vuoto">{{ _('Nessun firewall: aggiungi il primo.') }}</p>{% endif %}</section>
+<section class="pannello largo4"><header><h2>{{ _('Collega un firewall') }}</h2></header><form class="dentro" method="post" action="{{ url_for('firewall_aggiungi') }}">{{ csrf_campo() }}
+  {{ campo(_('Nome'), 'nome', '', _('Sede'), 'required maxlength=40') }}{{ campo(_('Indirizzo'), 'host', '', '10.0.0.1', 'required') }}<label>{{ _('Porta SSH') }}<input name="porta" type="number" min="1" max="65535" value="22"></label><div><button>{{ _('Collega') }}</button></div></form></section>
+<section class="pannello largo12"><header><h2>{{ _('Chiave da mettere sul firewall') }}</h2></header><div class="dentro">
+  <p>{{ _h('Aggiungi questa riga a <code>/root/.ssh/authorized_keys</code> del firewall. Serve Firewallo 27.1 o successivo.') }}</p>
+  <textarea class="mono" readonly rows="3" aria-label="{{ _('Riga per authorized_keys') }}">{{ riga_chiave }}</textarea>
+  <p class="nota">{{ _h('La chiave lancia solo <code>firewallo-ctl</code>, ma da lì si cambiano file eseguiti da root: <b>chi entra in Firewebbo comanda il firewall</b>.') }}<br>{{ _h('Per togliere la modifica dei file e il ripristino dei backup scrivi <code>FIREWALLO_CTL_EDIT=no xargs</code> al posto di <code>xargs</code>.') }}</p></div></section>
 </div>
 {% endblock %}

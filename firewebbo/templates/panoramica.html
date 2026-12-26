@@ -1,40 +1,40 @@
 {% extends 'base.html' %}
 {% from '_pezzi.html' import icona, zona, csrf_campo with context %}
-{% block titolo %}Centro di controllo{% endblock %}
+{% block titolo %}{{ _('Centro di controllo') }}{% endblock %}
 {% macro stato(tipo, valore, cosa) %}<div class="{{ tipo }}">{{ icona({'bene': 'si', 'male': 'no'}.get(tipo, 'occhio')) }}<span><b>{{ valore }}</b><small>{{ cosa }}</small></span></div>{% endmacro %}
 {% block contenuto %}
 {% if d.stato %}
 <div class="griglia">
-<section class="pannello largo12"><header><h2>Stato del sistema</h2><div class="comandi">
-    <form method="post" action="{{ url_for('applica') }}">{{ csrf_campo() }}<button class="{{ 'secondario' if d.stato.running }}">{{ 'Ricarica le regole' if d.stato.running else 'Avvia il firewall' }}</button></form>
-    {% if d.stato.running %}<details class="tendina"><summary class="bottone secondario">Ferma{{ icona('giu') }}</summary><div><div class="chiedi"><span><b>Da fermo passa tutto il traffico</b>, da ogni zona verso ogni zona.</span>
-      <form method="post" action="{{ url_for('ferma', come='stop') }}">{{ csrf_campo() }}<button class="pericolo">Ferma, tieni il NAT</button></form>
-      <form method="post" action="{{ url_for('ferma', come='reset') }}">{{ csrf_campo() }}<button class="pericolo">Ferma e togli tutto</button></form></div></div></details>{% endif %}</div></header>
+<section class="pannello largo12"><header><h2>{{ _('Stato del sistema') }}</h2><div class="comandi">
+    <form method="post" action="{{ url_for('applica') }}">{{ csrf_campo() }}<button class="{{ 'secondario' if d.stato.running }}">{{ _('Ricarica le regole') if d.stato.running else _('Avvia il firewall') }}</button></form>
+    {% if d.stato.running %}<details class="tendina"><summary class="bottone secondario">{{ _('Ferma') }}{{ icona('giu') }}</summary><div><div class="chiedi"><span>{{ _h('<b>Da fermo passa tutto il traffico</b>, da ogni zona verso ogni zona.') }}</span>
+      <form method="post" action="{{ url_for('ferma', come='stop') }}">{{ csrf_campo() }}<button class="pericolo">{{ _('Ferma, tieni il NAT') }}</button></form>
+      <form method="post" action="{{ url_for('ferma', come='reset') }}">{{ csrf_campo() }}<button class="pericolo">{{ _('Ferma e togli tutto') }}</button></form></div></div></details>{% endif %}</div></header>
   <div class="stati">
-    {{ stato('bene' if d.stato.running else 'male', 'Attivo' if d.stato.running else 'Fermo', 'Firewall') }}
-    {{ stato('bene' if d.stato.saved else 'medio', 'Salvate' if d.stato.saved else ('Da salvare' if d.stato.saved is not none else 'Quelle di prima'), 'Regole al riavvio') }}
-    {{ stato('bene' if d.stato.ipv6 else 'medio', 'Filtrato' if d.stato.ipv6 else 'Bloccato', 'IPv6') }}
-    {{ stato('bene', d.stato.version, 'Versione di Firewallo') }}</div></section>
+    {{ stato('bene' if d.stato.running else 'male', _('Attivo') if d.stato.running else _('Fermo'), 'Firewall') }}
+    {{ stato('bene' if d.stato.saved else 'medio', _('Salvate') if d.stato.saved else (_('Da salvare') if d.stato.saved is not none else _('Quelle di prima')), _('Regole al riavvio')) }}
+    {{ stato('bene' if d.stato.ipv6 else 'medio', _('Filtrato') if d.stato.ipv6 else _('Bloccato'), _('IPv6')) }}
+    {{ stato('bene', d.stato.version, _('Versione di Firewallo')) }}</div></section>
 
-<section class="pannello largo7"><header><h2>Interfacce</h2><a href="{{ url_for('rete') }}">Configura</a></header>
-  <div class="scorri"><table class="fitta"><thead><tr><th>Nome</th><th>Zona</th><th>Indirizzo</th><th>Stato</th></tr></thead><tbody>
+<section class="pannello largo7"><header><h2>{{ _('Interfacce') }}</h2><a href="{{ url_for('rete') }}">{{ _('Configura') }}</a></header>
+  <div class="scorri"><table class="fitta"><thead><tr><th>{{ _('Nome') }}</th><th>{{ _('Zona') }}</th><th>{{ _('Indirizzo') }}</th><th>{{ _('Stato') }}</th></tr></thead><tbody>
   {% for i in schede %}<tr><td class="mono">{{ i.name }}</td><td>{% if i.zona %}{{ zona({'LANIF': 'lan', 'WANIF': 'wan', 'DMZIF': 'dmz', 'VPNIF': 'vpns'}[i.zona]) }}{% else %}—{% endif %}</td><td class="mono">{% for x in i.addresses if not x.startswith('fe80:') %}{{ x }} {% else %}—{% endfor %}</td>
-    <td>{% if not i.presente %}<span class="spia medio">Assente</span>{% elif i.state == 'DOWN' %}<span class="spia male">Spenta</span>{% else %}<span class="spia bene">Collegata</span>{% endif %}</td></tr>{% else %}<tr><td colspan="4" class="vuoto">Nessuna interfaccia.</td></tr>{% endfor %}</tbody></table></div></section>
+    <td>{% if not i.presente %}<span class="spia medio">{{ _('Assente') }}</span>{% elif i.state == 'DOWN' %}<span class="spia male">{{ _('Spenta') }}</span>{% else %}<span class="spia bene">{{ _('Collegata') }}</span>{% endif %}</td></tr>{% else %}<tr><td colspan="4" class="vuoto">{{ _('Nessuna interfaccia.') }}</td></tr>{% endfor %}</tbody></table></div></section>
 
-<section class="pannello largo5"><header><h2>Messaggi</h2></header>
+<section class="pannello largo5"><header><h2>{{ _('Messaggi') }}</h2></header>
   {% set problemi = d.stato.messages|rejectattr('level', 'equalto', 'ok')|list %}
-  {% if problemi %}<ul class="elenco">{% for m in problemi %}<li><span class="spia {{ 'male' if m.level == 'error' else 'medio' }}">{{ m.text }}</span></li>{% endfor %}</ul>{% else %}<p class="vuoto">Nessun problema trovato.</p>{% endif %}
-  {% if d.stato.running and d.stato.saved == false and d.stato.pending is none %}<form class="dentro" method="post" action="{{ url_for('salva') }}">{{ csrf_campo() }}<div><button class="secondario">Salva le regole per il riavvio</button></div></form>{% endif %}</section>
+  {% if problemi %}<ul class="elenco">{% for m in problemi %}<li><span class="spia {{ 'male' if m.level == 'error' else 'medio' }}">{{ m.text }}</span></li>{% endfor %}</ul>{% else %}<p class="vuoto">{{ _('Nessun problema trovato.') }}</p>{% endif %}
+  {% if d.stato.running and d.stato.saved == false and d.stato.pending is none %}<form class="dentro" method="post" action="{{ url_for('salva') }}">{{ csrf_campo() }}<div><button class="secondario">{{ _('Salva le regole per il riavvio') }}</button></div></form>{% endif %}</section>
 
-<section class="pannello largo4"><header><h2>Regole per origine</h2><a href="{{ url_for('regole_inizio') }}">Tutte</a></header>
-  <table class="fitta"><thead><tr><th>Traffico da</th><th>Accetta</th><th>Blocca</th></tr></thead><tbody>{% for z, si, no in conteggi %}<tr><td><a href="{{ url_for('regole_inizio', da=z) }}">{{ zona(z) }}</a></td><td>{{ si }}</td><td>{{ no }}</td></tr>{% endfor %}</tbody></table></section>
+<section class="pannello largo4"><header><h2>{{ _('Regole per origine') }}</h2><a href="{{ url_for('regole_inizio') }}">{{ _('Tutte') }}</a></header>
+  <table class="fitta"><thead><tr><th>{{ _('Traffico da') }}</th><th>{{ _('Accetta') }}</th><th>{{ _('Blocca') }}</th></tr></thead><tbody>{% for z, si, no in conteggi %}<tr><td><a href="{{ url_for('regole_inizio', da=z) }}">{{ zona(z) }}</a></td><td>{{ si }}</td><td>{{ no }}</td></tr>{% endfor %}</tbody></table></section>
 
-<section class="pannello largo4"><header><h2>Traffico scartato, ultima ora</h2><a href="{{ url_for('log', filtro='DROP') }}">Log</a></header>
-  {% if scartati %}<table class="fitta"><thead><tr><th>Da</th><th>Porte</th><th>Pacchetti</th></tr></thead><tbody>{% for s in scartati %}<tr><td class="mono taglia"><a href="{{ url_for('log', filtro=s.da) }}">{{ s.breve }}</a></td><td class="mono">{{ s.porte }}</td><td>{{ s.n }}<progress max="{{ scartati[0].n }}" value="{{ s.n }}" aria-hidden="true"></progress></td></tr>{% endfor %}</tbody></table>
-  {% else %}<p class="vuoto">Niente nei log.</p>{% endif %}</section>
+<section class="pannello largo4"><header><h2>{{ _('Traffico scartato, ultima ora') }}</h2><a href="{{ url_for('log', filtro='DROP') }}">{{ _('Log') }}</a></header>
+  {% if scartati %}<table class="fitta"><thead><tr><th>{{ _('Da') }}</th><th>{{ _('Porte') }}</th><th>{{ _('Pacchetti') }}</th></tr></thead><tbody>{% for s in scartati %}<tr><td class="mono taglia"><a href="{{ url_for('log', filtro=s.da) }}">{{ s.breve }}</a></td><td class="mono">{{ s.porte }}</td><td>{{ s.n }}<progress max="{{ scartati[0].n }}" value="{{ s.n }}" aria-hidden="true"></progress></td></tr>{% endfor %}</tbody></table>
+  {% else %}<p class="vuoto">{{ _('Niente nei log.') }}</p>{% endif %}</section>
 
-<section class="pannello largo4"><header><h2>Ultime operazioni</h2><a href="{{ url_for('registro') }}">Tutte</a></header>
-  {% if ultime %}<ul class="elenco">{% for v in ultime %}<li><span class="spia {{ 'bene' if v.riuscita else 'male' }}"><span>{{ v.azione }}{{ '' if v.riuscita else ', non riuscita' }}<br><small>{{ v.quando|quando }}, {{ v.utente }}</small></span></span></li>{% endfor %}</ul>{% else %}<p class="vuoto">Ancora nessuna.</p>{% endif %}</section>
+<section class="pannello largo4"><header><h2>{{ _('Ultime operazioni') }}</h2><a href="{{ url_for('registro') }}">{{ _('Tutte') }}</a></header>
+  {% if ultime %}<ul class="elenco">{% for v in ultime %}<li><span class="spia {{ 'bene' if v.riuscita else 'male' }}"><span>{{ _(v.azione) }}{% if not v.riuscita %}, {{ _('non riuscita') }}{% endif %}<br><small>{{ v.quando|quando }}, {{ v.utente }}</small></span></span></li>{% endfor %}</ul>{% else %}<p class="vuoto">{{ _('Ancora nessuna.') }}</p>{% endif %}</section>
 </div>
-{% else %}<section class="pannello"><p class="vuoto">I dati tornano visibili quando il firewall risponde.</p></section>{% endif %}
+{% else %}<section class="pannello"><p class="vuoto">{{ _('I dati tornano visibili quando il firewall risponde.') }}</p></section>{% endif %}
 {% endblock %}

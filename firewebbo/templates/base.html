@@ -1,30 +1,31 @@
 {% from '_pezzi.html' import icona, csrf_campo with context %}
 <!doctype html>
-<html lang="it">
+<html lang="{{ LINGUA() }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block titolo %}Firewebbo{% endblock %} · Firewebbo, Firewallo UI</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='stile.css') }}">
   <link rel="icon" href="{{ url_for('static', filename='icona.svg') }}">
+  <script type="application/json" id="testi">{{ TESTI_JS()|tojson }}</script>
   <script src="{{ url_for('static', filename='pagina.js') }}" defer></script>
 </head>
 <body>
 {% set MENU = (
-  ('Monitoraggio', (('Centro di controllo', 'panoramica', (('panoramica', 'Centro di controllo', 'panoramica'),)),
-                    ('Log e rapporti', 'log', (('log', 'Log del firewall', 'log'), ('attive', 'Regole caricate', 'attive'), ('registro', 'Operazioni', 'registro'))),
+  (_('Monitoraggio'), ((_('Centro di controllo'), 'panoramica', (('panoramica', _('Centro di controllo'), 'panoramica'),)),
+                    (_('Log e rapporti'), 'log', (('log', _('Log del firewall'), 'log'), ('attive', _('Regole caricate'), 'attive'), ('registro', _('Operazioni'), 'registro'))),
                     ('BlueView', 'blueview', (('blueview', 'BlueView', 'blueview'),)))),
-  ('Protezione', (('Regole e NAT', 'regole', (('regole', 'Regole firewall', 'regole_inizio'), ('nat', 'Regole NAT', 'nat'), ('geo', 'GeoIP', 'geo'))),
-                  ('Protezione DoS', 'dos', (('dos', 'Protezione DoS', 'dos'),)),
+  (_('Protezione'), ((_('Regole e NAT'), 'regole', (('regole', _('Regole firewall'), 'regole_inizio'), ('nat', _('Regole NAT'), 'nat'), ('geo', 'GeoIP', 'geo'))),
+                  (_('Protezione DoS'), 'dos', (('dos', _('Protezione DoS'), 'dos'),)),
                   ('IPS', 'ips', (('ips', 'IPS', 'ips'),)),
-                  ('Blocco siti e app', 'dpi', (('dpi', 'Blocco siti e app', 'dpi'),)))),
-  ('Configurazione', (('Rete', 'rete', (('rete', 'Interfacce e zone', 'rete'), ('rotte', 'Rotte statiche', 'rotte'))), ('File', 'file', (('file', 'File', 'file_inizio'),)))),
-  ('Sistema', (('Versioni e backup', 'backup', (('versioni', 'Versioni', 'versioni'), ('backup', 'Backup', 'backup'))),
-               ('Amministrazione', 'firewall', (('firewall', 'Firewall collegati', 'firewall_collegati'), ('account', 'Account', 'account')))))) %}
+                  (_('Blocco siti e app'), 'dpi', (('dpi', _('Blocco siti e app'), 'dpi'),)))),
+  (_('Configurazione'), ((_('Rete'), 'rete', (('rete', _('Interfacce e zone'), 'rete'), ('rotte', _('Rotte statiche'), 'rotte'), ('sdwan', 'SD-WAN', 'sdwan'))), (_('File'), 'file', (('file', _('File'), 'file_inizio'),)))),
+  (_('Sistema'), ((_('Versioni e backup'), 'backup', (('versioni', _('Versioni'), 'versioni'), ('backup', _('Backup'), 'backup'))),
+               (_('Amministrazione'), 'firewall', (('firewall', _('Firewall collegati'), 'firewall_collegati'), ('account', _('Account'), 'account')))))) %}
 {% set qui = namespace(titolo=self.titolo(), schede=()) %}
 <aside class="menu">
   <a class="marchio" href="{{ url_for('panoramica') }}"><img src="{{ url_for('static', filename='icona.svg') }}" alt="" width="28" height="28"><span>Fire<b>webbo</b><small>Firewallo UI</small></span></a>
-  <nav aria-label="Menù principale">
+  <nav aria-label="{{ _('Menù principale') }}">
     {% for gruppo, voci in MENU %}<h2>{{ gruppo }}</h2>
     {% for testo, disegno, schede in voci %}{% set scelta_qui = pagina in schede|map(attribute=0) %}{% if scelta_qui %}{% set qui.titolo = testo %}{% set qui.schede = schede %}{% endif %}
     <a href="{{ url_for(schede[0][2]) }}"{% if scelta_qui %} class="qui"{% endif %}>{{ icona(disegno) }}{{ testo }}</a>{% endfor %}{% endfor %}
@@ -35,32 +36,32 @@
   <header class="testata">
     {% block testata %}<h1>{{ qui.titolo }}</h1>{% endblock %}
     {% if fw %}
-      {% if d is defined %}{% if d.errore %}<span class="spia male">Non raggiungibile</span>{% elif d.stato.running %}<span class="spia bene">Attivo</span>{% else %}<span class="spia male">Fermo: tutto aperto</span>{% endif %}{% endif %}
+      {% if d is defined %}{% if d.errore %}<span class="spia male">{{ _('Non raggiungibile') }}</span>{% elif d.stato.running %}<span class="spia bene">{{ _('Attivo') }}</span>{% else %}<span class="spia male">{{ _('Fermo: tutto aperto') }}</span>{% endif %}{% endif %}
       <details class="tendina"><summary class="bottone secondario">{{ icona('firewall') }}{{ fw.nome }}{{ icona('giu') }}</summary><div>
-        {% for f in firewall_tutti %}<form method="post" action="{{ url_for('firewall_azione', numero=f.id, azione='scegli') }}">{{ csrf_campo() }}<button class="testo">{{ f.nome }}{{ ' (in uso)' if f.id == fw.id }}<small class="mono">{{ f.host }}</small></button></form>{% endfor %}
-        <a href="{{ url_for('firewall_collegati') }}">Gestisci i firewall</a></div></details>
+        {% for f in firewall_tutti %}<form method="post" action="{{ url_for('firewall_azione', numero=f.id, azione='scegli') }}">{{ csrf_campo() }}<button class="testo">{{ f.nome }}{% if f.id == fw.id %} ({{ _('in uso') }}){% endif %}<small class="mono">{{ f.host }}</small></button></form>{% endfor %}
+        <a href="{{ url_for('firewall_collegati') }}">{{ _('Gestisci i firewall') }}</a></div></details>
     {% endif %}
     <details class="tendina"><summary class="bottone secondario">{{ icona('account') }}{{ utente.nome }}{{ icona('giu') }}</summary><div>
-      <a href="{{ url_for('account') }}">Cambia password</a><form method="post" action="{{ url_for('esci') }}">{{ csrf_campo() }}<button class="testo">Esci</button></form></div></details>
+      <a href="{{ url_for('account') }}">{{ _('Cambia password') }}</a>{% if LINGUE|length > 1 %}<form method="post" action="{{ url_for('cambia_lingua') }}">{{ csrf_campo() }}{% for sigla, nome in LINGUE.items() if sigla != LINGUA() %}<button class="testo" name="lingua" value="{{ sigla }}" lang="{{ sigla }}" data-attesa="">{{ nome }}</button>{% endfor %}</form>{% endif %}<form method="post" action="{{ url_for('esci') }}">{{ csrf_campo() }}<button class="testo">{{ _('Esci') }}</button></form></div></details>
   </header>
-  <nav class="schede" aria-label="Schede">{% if qui.schede|length > 1 %}{% for chiave, testo, dove in qui.schede %}<a href="{{ url_for(dove) }}"{% if chiave == pagina %} class="qui" aria-current="page"{% endif %}>{{ testo }}</a>{% endfor %}{% endif %}</nav>
+  <nav class="schede" aria-label="{{ _('Schede') }}">{% if qui.schede|length > 1 %}{% for chiave, testo, dove in qui.schede %}<a href="{{ url_for(dove) }}"{% if chiave == pagina %} class="qui" aria-current="page"{% endif %}>{{ testo }}</a>{% endfor %}{% endif %}</nav>
 
   {% if d is defined %}
   {% set torna = pagina %}
   {% macro bottone(dove, testo, stile='') %}<form method="post" action="{{ url_for(dove) }}">{{ csrf_campo() }}<input type="hidden" name="torna" value="{{ torna }}"><button class="{{ stile }}">{{ testo }}</button></form>{% endmacro %}
   {% if d.stato and d.stato.pending is not none %}
   <section class="striscia prova" data-secondi="{{ d.stato.pending }}">
-    <div><strong>Regole in prova, ancora <span class="conto">{{ d.stato.pending }}</span> secondi.</strong> Controlla che tutto funzioni. Se non confermi tornano da sole quelle di prima.</div>
-    {{ bottone('annulla', 'Torna indietro', 'secondario') }}{{ bottone('conferma', 'Conferma e salva') }}
+    <div>{{ _h('<strong>Regole in prova, ancora <span class="conto">{p1}</span> secondi.</strong> Controlla che tutto funzioni. Se non confermi tornano da sole quelle di prima.', p1=d.stato.pending) }}</div>
+    {{ bottone('annulla', _('Torna indietro'), 'secondario') }}{{ bottone('conferma', _('Conferma e salva')) }}
   </section>
   {% elif d.errore and fw.prova_fino > adesso %}
   <section class="striscia prova" data-secondi="{{ fw.prova_fino - adesso }}">
-    <div><strong>Il firewall non risponde più: forse le regole in prova chiudono fuori anche Firewebbo.</strong> Non fare niente: quelle di prima tornano da sole entro <span class="conto">{{ fw.prova_fino - adesso }}</span> secondi.</div>
+    <div>{{ _h('<strong>Il firewall non risponde più: forse le regole in prova chiudono fuori anche Firewebbo.</strong> Non fare niente: quelle di prima tornano da sole entro <span class="conto">{p1}</span> secondi.', p1=fw.prova_fino - adesso) }}</div>
   </section>
   {% elif d.errore %}
-  <section class="striscia guasto"><div><strong>{{ fw.nome }} non raggiungibile.</strong> {{ d.errore }}</div><a class="bottone secondario" href="{{ request.path }}">Riprova</a></section>
+  <section class="striscia guasto"><div>{{ _h('<strong>{p1} non raggiungibile.</strong> {p2}', p1=fw.nome, p2=_(d.errore)) }}</div><a class="bottone secondario" href="{{ request.path }}">{{ _('Riprova') }}</a></section>
   {% elif fw.da_applicare %}
-  <section class="striscia attesa"><div><strong>Modifiche scritte ma non attive.</strong> Applicandole hai {{ 60 }} secondi per confermare, poi tornano le regole di prima.</div>{{ bottone('applica', 'Applica') }}</section>
+  <section class="striscia attesa"><div>{{ _h('<strong>Modifiche scritte ma non attive.</strong> Applicandole hai {p1} secondi per confermare, poi tornano le regole di prima.', p1=60) }}</div>{{ bottone('applica', _('Applica')) }}</section>
   {% endif %}
   {% endif %}
 

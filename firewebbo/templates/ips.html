@@ -3,48 +3,48 @@
 {% block titolo %}IPS{% endblock %}
 {% block contenuto %}
 {% if d.ips %}{% set i = d.ips %}
-{% if not i.installed %}<p class="avviso medio">Sul firewall mancano i programmi per l'IPS: <code>apt install suricata suricata-update</code></p>
-{% elif not i.updated %}<p class="avviso medio">Mancano le firme degli attacchi: per cominciare premi <b>Scarica le firme</b>.</p>
-{% elif i.mode != 'off' and i.state in ('activating', 'reloading', 'deactivating') %}<p class="avviso medio">Suricata sta caricando le firme, ci vuole circa un minuto. Intanto il traffico passa senza controllo: ricarica la pagina tra poco.</p>
-{% elif i.mode != 'off' and i.state != 'active' %}<p class="avviso male">Suricata è fermo: il traffico passa senza controllo.</p>{% endif %}
-{% if i.mode != 'off' and not i.zones %}<p class="avviso medio">Nessuna zona scelta: l'IPS non sta controllando niente.</p>{% endif %}
+{% if not i.installed %}<p class="avviso medio">{{ _h("Sul firewall mancano i programmi per l'IPS: <code>apt install suricata suricata-update</code>") }}</p>
+{% elif not i.updated %}<p class="avviso medio">{{ _h('Mancano le firme degli attacchi: per cominciare premi <b>Scarica le firme</b>.') }}</p>
+{% elif i.mode != 'off' and i.state in ('activating', 'reloading', 'deactivating') %}<p class="avviso medio">{{ _('Suricata sta caricando le firme, ci vuole circa un minuto. Intanto il traffico passa senza controllo: ricarica la pagina tra poco.') }}</p>
+{% elif i.mode != 'off' and i.state != 'active' %}<p class="avviso male">{{ _('Suricata è fermo: il traffico passa senza controllo.') }}</p>{% endif %}
+{% if i.mode != 'off' and not i.zones %}<p class="avviso medio">{{ _("Nessuna zona scelta: l'IPS non sta controllando niente.") }}</p>{% endif %}
 <div class="griglia">
-<section class="pannello largo8"><header><h2>Cosa fare con gli attacchi</h2><span class="nota">Uguale per tutte le zone</span></header>
+<section class="pannello largo8"><header><h2>{{ _('Cosa fare con gli attacchi') }}</h2><span class="nota">{{ _('Uguale per tutte le zone') }}</span></header>
   <form class="dentro" method="post" action="{{ url_for('ips_azione', azione='modo') }}">{{ csrf_campo() }}
-    {% for k, (nome, spiega) in MODI.items() %}<label class="spunta alto"><input type="radio" name="modo" value="{{ k }}"{% if k == i.mode %} checked{% endif %}{% if k != 'off' and (not i.installed or not i.updated) %} disabled{% endif %}><span><b>{{ nome }}</b><small>{{ spiega }}</small></span></label>{% endfor %}
-    <div><button data-attesa="Provo le firme, anche più di un minuto…">Salva</button></div></form></section>
-<section class="pannello largo4"><header><h2>Firme e stato</h2></header>
+    {% for k, (nome, spiega) in MODI.items() %}<label class="spunta alto"><input type="radio" name="modo" value="{{ k }}"{% if k == i.mode %} checked{% endif %}{% if k != 'off' and (not i.installed or not i.updated) %} disabled{% endif %}><span><b>{{ _(nome) }}</b><small>{{ _(spiega) }}</small></span></label>{% endfor %}
+    <div><button data-attesa="{{ _('Provo le firme, anche più di un minuto…') }}">{{ _('Salva') }}</button></div></form></section>
+<section class="pannello largo4"><header><h2>{{ _('Firme e stato') }}</h2></header>
   <table class="fitta"><tbody>
-    <tr><td>Suricata</td><td class="fine-riga">{% if i.mode == 'off' %}—{% elif i.state == 'active' %}<span class="stato bene">{{ icona('si') }}Attivo</span>{% elif i.state in ('activating', 'reloading', 'deactivating') %}<span class="stato medio">Carica le firme</span>{% else %}<span class="stato male">{{ icona('no') }}Fermo</span>{% endif %}</td></tr>
-    <tr><td>Firme in uso</td><td class="fine-riga">{{ i.signatures|migliaia }}</td></tr>
-    <tr><td>Di queste, gravi e affidabili</td><td class="fine-riga">{{ i.reliable|migliaia }}</td></tr>
-    <tr><td>Aggiornate</td><td class="fine-riga">{{ i.updated|quando if i.updated else 'Mai' }}</td></tr>
-    <tr><td>Memoria</td><td class="fine-riga">{{ i.memory|migliaia ~ ' MB' if i.memory else '—' }}</td></tr></tbody></table>
-  <form class="dentro" method="post" action="{{ url_for('ips_azione', azione='firme') }}">{{ csrf_campo() }}<div><button class="{{ 'secondario' if i.updated }}" data-attesa="Scarico, anche più di un minuto…"{% if not i.installed %} disabled{% endif %}>{{ 'Aggiorna le firme' if i.updated else 'Scarica le firme' }}</button></div>
-    <p class="nota">Con l'IPS acceso si aggiornano da sole una volta al giorno.</p></form></section>
+    <tr><td>Suricata</td><td class="fine-riga">{% if i.mode == 'off' %}—{% elif i.state == 'active' %}<span class="stato bene">{{ icona('si') }}{{ _('Attivo') }}</span>{% elif i.state in ('activating', 'reloading', 'deactivating') %}<span class="stato medio">{{ _('Carica le firme') }}</span>{% else %}<span class="stato male">{{ icona('no') }}{{ _('Fermo') }}</span>{% endif %}</td></tr>
+    <tr><td>{{ _('Firme in uso') }}</td><td class="fine-riga">{{ i.signatures|migliaia }}</td></tr>
+    <tr><td>{{ _('Di queste, gravi e affidabili') }}</td><td class="fine-riga">{{ i.reliable|migliaia }}</td></tr>
+    <tr><td>{{ _('Aggiornate') }}</td><td class="fine-riga">{{ i.updated|quando if i.updated else _('Mai') }}</td></tr>
+    <tr><td>{{ _('Memoria') }}</td><td class="fine-riga">{{ i.memory|migliaia ~ ' MB' if i.memory else '—' }}</td></tr></tbody></table>
+  <form class="dentro" method="post" action="{{ url_for('ips_azione', azione='firme') }}">{{ csrf_campo() }}<div><button class="{{ 'secondario' if i.updated }}" data-attesa="{{ _('Scarico, anche più di un minuto…') }}"{% if not i.installed %} disabled{% endif %}>{{ _('Aggiorna le firme') if i.updated else _('Scarica le firme') }}</button></div>
+    <p class="nota">{{ _("Con l'IPS acceso si aggiornano da sole una volta al giorno.") }}</p></form></section>
 
-<section class="pannello largo12"><header><h2>Zone controllate</h2><span class="nota">{% if da_caricare %}<span class="stato medio">Da applicare</span>{% else %}Cambiano con Applica{% endif %}</span></header>
+<section class="pannello largo12"><header><h2>{{ _('Zone controllate') }}</h2><span class="nota">{% if da_caricare %}<span class="stato medio">{{ _('Da applicare') }}</span>{% else %}{{ _('Cambiano con Applica') }}{% endif %}</span></header>
   <form method="post" action="{{ url_for('ips_azione', azione='zone') }}">{{ csrf_campo() }}
-  <div class="scorri"><table class="fitta incrocio"><thead><tr><th>Chi apre la connessione</th>{% for a in ZONE %}<th>verso {{ NOMI[a] }}</th>{% endfor %}</tr></thead><tbody>
-  {% for da in ZONE %}<tr><td>{{ nome_zona(da) }}</td>{% for a in ZONE %}{% set z = da ~ '2' ~ a %}<td>{% if z != 'fw2fw' %}<input type="checkbox" name="zona" value="{{ z }}" aria-label="Da {{ NOMI[da] }} verso {{ NOMI[a] }}"{% if z in i.zones %} checked{% endif %}>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
-  <div class="dentro"><p class="nota">Si controlla solo quello che le regole lasciano già passare, risposte comprese. Nelle connessioni cifrate si vede il nome del sito, non il contenuto. Per cominciare: da WAN verso DMZ e Firewall, e da LAN verso WAN.</p>
-    <p class="nota"><b>Attenzione a LAN verso Firewall:</b> in modo Blocca un falso allarme può chiuderti fuori dal firewall, Firewebbo compreso.</p>
-    <div><button>Salva le zone</button></div></div></form></section>
+  <div class="scorri"><table class="fitta incrocio"><thead><tr><th>{{ _('Chi apre la connessione') }}</th>{% for a in ZONE %}<th>{{ _('verso {p1}', p1=NOMI[a]) }}</th>{% endfor %}</tr></thead><tbody>
+  {% for da in ZONE %}<tr><td>{{ nome_zona(da) }}</td>{% for a in ZONE %}{% set z = da ~ '2' ~ a %}<td>{% if z != 'fw2fw' %}<input type="checkbox" name="zona" value="{{ z }}" aria-label="{{ _('Da {p1} verso {p2}', p1=NOMI[da], p2=NOMI[a]) }}"{% if z in i.zones %} checked{% endif %}>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+  <div class="dentro"><p class="nota">{{ _('Si controlla solo quello che le regole lasciano già passare, risposte comprese. Nelle connessioni cifrate si vede il nome del sito, non il contenuto. Per cominciare: da WAN verso DMZ e Firewall, e da LAN verso WAN.') }}</p>
+    <p class="nota">{{ _h('<b>Attenzione a LAN verso Firewall:</b> in modo Blocca un falso allarme può chiuderti fuori dal firewall, Firewebbo compreso.') }}</p>
+    <div><button>{{ _('Salva le zone') }}</button></div></div></form></section>
 </div>
 
-<form class="barra in-mezzo" method="get"><h2>Avvisi</h2><label>Periodo<select name="periodo">{% for k, v in PERIODI.items() %}<option value="{{ k }}"{% if k == periodo %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label><button class="secondario" data-attesa="">Mostra</button></form>
-<section class="pannello">{% if d.avvisi and d.avvisi.alerts %}<table class="fitta"><thead><tr><th>Ultima volta</th><th>Esito</th><th>Attacco</th><th>Da dove a dove</th><th>Volte</th><th></th></tr></thead><tbody>
+<form class="barra in-mezzo" method="get"><h2>{{ _('Avvisi') }}</h2><label>{{ _('Periodo') }}<select name="periodo">{% for k, v in PERIODI.items() %}<option value="{{ k }}"{% if k == periodo %} selected{% endif %}>{{ _(v) }}</option>{% endfor %}</select></label><button class="secondario" data-attesa="">{{ _('Mostra') }}</button></form>
+<section class="pannello">{% if d.avvisi and d.avvisi.alerts %}<table class="fitta"><thead><tr><th>{{ _('Ultima volta') }}</th><th>{{ _('Esito') }}</th><th>{{ _('Attacco') }}</th><th>{{ _('Da dove a dove') }}</th><th>{{ _('Volte') }}</th><th></th></tr></thead><tbody>
   {% for v in d.avvisi.alerts %}<tr><td class="intero">{{ v.last|quando }}</td>
-    <td>{% if v.blocked %}<span class="stato male">{{ icona('no') }}Bloccato{% if v.blocked < v.count %} {{ v.blocked|migliaia }} su {{ v.count|migliaia }}{% endif %}</span>{% elif v.reliable %}<span class="stato medio">{{ icona('occhio') }}Segnalato</span><small>Blocca lo fermerebbe</small>{% else %}<span class="stato">{{ icona('occhio') }}Segnalato</span>{% endif %}</td>
-    <td class="taglia"><b>{{ v.text }}</b><small>{{ {1: 'Gravità alta', 2: 'Gravità media', 3: 'Gravità bassa'}.get(v.severity, 'Gravità non indicata') }}{% if v.category %} · {{ v.category }}{% endif %} · firma {{ v.sid }}</small></td>
+    <td>{% if v.blocked %}<span class="stato male">{{ icona('no') }}{{ _('Bloccato') }}{% if v.blocked < v.count %} {{ _('{p1} su {p2}', p1=(v.blocked|migliaia), p2=(v.count|migliaia)) }}{% endif %}</span>{% elif v.reliable %}<span class="stato medio">{{ icona('occhio') }}{{ _('Segnalato') }}</span><small>{{ _('Blocca lo fermerebbe') }}</small>{% else %}<span class="stato">{{ icona('occhio') }}{{ _('Segnalato') }}</span>{% endif %}</td>
+    <td class="taglia"><b>{{ v.text }}</b><small>{{ {1: _('Gravità alta'), 2: _('Gravità media'), 3: _('Gravità bassa')}.get(v.severity, _('Gravità non indicata')) }}{% if v.category %} · {{ v.category }}{% endif %} {{ _('· firma {p1}', p1=v.sid) }}</small></td>
     <td class="mono">{% for f in v.flows %}<span class="indirizzo">{{ f.from }} → {{ f.to }}{{ ':' ~ f.port if f.port }} {{ f.proto }}{% if f.count > 1 %} ×{{ f.count|migliaia }}{% endif %}</span>{% endfor %}</td><td>{{ v.count|migliaia }}</td>
-    <td class="fine-riga">{% if v.sid not in i.ignored|map(attribute='sid') %}<details class="tendina"><summary class="bottone secondario">Ignora</summary><div><form class="chiedi" method="post" action="{{ url_for('ips_azione', azione='ignora') }}">{{ csrf_campo() }}<input type="hidden" name="sid" value="{{ v.sid }}"><span>Non usare più questa firma? Va bene se è un falso allarme: un attacco vero di questo tipo non si vedrebbe più.</span><button data-attesa="Attendi, anche un minuto…">Ignora la firma</button></form></div></details>{% else %}<span class="nota">Ignorata</span>{% endif %}</td></tr>
+    <td class="fine-riga">{% if v.sid not in i.ignored|map(attribute='sid') %}<details class="tendina"><summary class="bottone secondario">{{ _('Ignora') }}</summary><div><form class="chiedi" method="post" action="{{ url_for('ips_azione', azione='ignora') }}">{{ csrf_campo() }}<input type="hidden" name="sid" value="{{ v.sid }}"><span>{{ _('Non usare più questa firma? Va bene se è un falso allarme: un attacco vero di questo tipo non si vedrebbe più.') }}</span><button data-attesa="{{ _('Attendi, anche un minuto…') }}">{{ _('Ignora la firma') }}</button></form></div></details>{% else %}<span class="nota">{{ _('Ignorata') }}</span>{% endif %}</td></tr>
   {% endfor %}</tbody></table>
-  {% else %}<p class="vuoto">{% if not d.avvisi %}Gli avvisi non si possono leggere adesso.{% elif i.mode == 'off' %}Nessun avviso: l'IPS è spento.{% else %}Nessun attacco visto in questo periodo.{% endif %}</p>{% endif %}</section>
-{% if d.avvisi and d.avvisi.alerts %}<p class="fondo nota">Un avviso non è per forza un attacco riuscito, e può essere un falso allarme. Per ogni firma si vedono al massimo i 5 percorsi più frequenti.</p>{% endif %}
+  {% else %}<p class="vuoto">{% if not d.avvisi %}{{ _('Gli avvisi non si possono leggere adesso.') }}{% elif i.mode == 'off' %}{{ _("Nessun avviso: l'IPS è spento.") }}{% else %}{{ _('Nessun attacco visto in questo periodo.') }}{% endif %}</p>{% endif %}</section>
+{% if d.avvisi and d.avvisi.alerts %}<p class="fondo nota">{{ _('Un avviso non è per forza un attacco riuscito, e può essere un falso allarme. Per ogni firma si vedono al massimo i 5 percorsi più frequenti.') }}</p>{% endif %}
 
-{% if i.ignored %}<section class="pannello in-mezzo"><header><h2>Firme ignorate</h2></header><table class="fitta"><tbody>{% for f in i.ignored %}<tr><td class="numero mono">{{ f.sid }}</td><td class="taglia">{{ f.text }}</td>
-  <td class="fine-riga"><form method="post" action="{{ url_for('ips_azione', azione='riattiva') }}">{{ csrf_campo() }}<input type="hidden" name="sid" value="{{ f.sid }}"><button class="secondario" data-attesa="Attendi…">Riattiva</button></form></td></tr>{% endfor %}</tbody></table></section>{% endif %}
-{% elif d.stato %}<section class="pannello"><p class="vuoto">Questo Firewallo non ha ancora l'IPS: aggiornalo a una versione con il comando <code>firewallo-ctl ips</code>.</p></section>
-{% else %}<section class="pannello"><p class="vuoto">Torna visibile quando il firewall risponde.</p></section>{% endif %}
+{% if i.ignored %}<section class="pannello in-mezzo"><header><h2>{{ _('Firme ignorate') }}</h2></header><table class="fitta"><tbody>{% for f in i.ignored %}<tr><td class="numero mono">{{ f.sid }}</td><td class="taglia">{{ f.text }}</td>
+  <td class="fine-riga"><form method="post" action="{{ url_for('ips_azione', azione='riattiva') }}">{{ csrf_campo() }}<input type="hidden" name="sid" value="{{ f.sid }}"><button class="secondario" data-attesa="{{ _('Attendi…') }}">{{ _('Riattiva') }}</button></form></td></tr>{% endfor %}</tbody></table></section>{% endif %}
+{% elif d.stato %}<section class="pannello"><p class="vuoto">{{ _h("Questo Firewallo non ha ancora l'IPS: aggiornalo a una versione con il comando <code>firewallo-ctl ips</code>.") }}</p></section>
+{% else %}<section class="pannello"><p class="vuoto">{{ _('Torna visibile quando il firewall risponde.') }}</p></section>{% endif %}
 {% endblock %}

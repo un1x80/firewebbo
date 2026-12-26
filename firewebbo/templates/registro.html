@@ -1,8 +1,8 @@
 {% extends 'base.html' %}
-{% block titolo %}Operazioni{% endblock %}
+{% block titolo %}{{ _('Operazioni') }}{% endblock %}
 {% block contenuto %}
-<section class="pannello">{% if voci %}<div class="scorri"><table class="fitta"><thead><tr><th>Quando</th><th>Utente</th><th>Firewall</th><th>Operazione</th><th>Esito</th><th>Dettaglio</th></tr></thead><tbody>
-  {% for v in voci %}<tr><td>{{ v.quando|quando }}</td><td>{{ v.utente }}</td><td>{{ v.firewall }}</td><td>{{ v.azione }}</td><td><span class="spia {{ 'bene' if v.riuscita else 'male' }}">{{ 'Riuscita' if v.riuscita else 'Non riuscita' }}</span></td><td class="mono taglia">{{ v.dettaglio }}</td></tr>{% endfor %}
-  </tbody></table></div>{% else %}<p class="vuoto">Ancora nessuna operazione.</p>{% endif %}</section>
-<p class="fondo nota">Solo quello che è stato fatto da Firewebbo, non dal menù di Firewallo.</p>
+<section class="pannello">{% if voci %}<div class="scorri"><table class="fitta"><thead><tr><th>{{ _('Quando') }}</th><th>{{ _('Utente') }}</th><th>Firewall</th><th>{{ _('Operazione') }}</th><th>{{ _('Esito') }}</th><th>{{ _('Dettaglio') }}</th></tr></thead><tbody>
+  {% for v in voci %}<tr><td>{{ v.quando|quando }}</td><td>{{ v.utente }}</td><td>{{ v.firewall }}</td><td>{{ _(v.azione) }}</td><td><span class="spia {{ 'bene' if v.riuscita else 'male' }}">{{ _('Riuscita') if v.riuscita else _('Non riuscita') }}</span></td><td class="mono taglia">{{ _(v.dettaglio) }}</td></tr>{% endfor %}
+  </tbody></table></div>{% else %}<p class="vuoto">{{ _('Ancora nessuna operazione.') }}</p>{% endif %}</section>
+<p class="fondo nota">{{ _('Solo quello che è stato fatto da Firewebbo, non dal menù di Firewallo.') }}</p>
 {% endblock %}

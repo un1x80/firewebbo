@@ -38,6 +38,11 @@ def crea(percorso):
         except sqlite3.OperationalError as e:
             if "duplicate column" not in str(e):
                 raise
+    try:
+        con.execute("ALTER TABLE utenti ADD COLUMN lingua TEXT NOT NULL DEFAULT ''")      # vuota: quella del browser
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e):
+            raise
     con.commit()
     con.close()
 

@@ -1,14 +1,14 @@
 {% extends 'base.html' %}
 {% from '_pezzi.html' import csrf_campo, ripristina with context %}
-{% block titolo %}Versioni{% endblock %}
+{% block titolo %}{{ _('Versioni') }}{% endblock %}
 {% block contenuto %}
 {% if d.versioni %}{% set elenco = d.versioni.versions|reverse|list %}
-{% if elenco and d.versioni.changed %}<p class="avviso medio">Modifiche non ancora in una versione: <span class="mono">{{ d.versioni.changed|join(', ') }}</span>. <a href="{{ url_for('versione', n=elenco[0].n, con='oggi') }}">Vedi cosa è cambiato</a></p>{% endif %}
-<form class="barra" method="post" action="{{ url_for('versione_salva') }}">{{ csrf_campo() }}<label class="cerca">Nota (facoltativa)<input name="testo" maxlength="200" placeholder="Prima di cambiare linea"></label><button class="secondario">Salva una versione adesso</button></form>
-<section class="pannello">{% if elenco %}<div class="scorri"><table class="fitta"><thead><tr><th>N.</th><th>Quando</th><th>File cambiati</th><th>Nota</th><th></th></tr></thead><tbody>
+{% if elenco and d.versioni.changed %}<p class="avviso medio">{{ _('Modifiche non ancora in una versione:') }} <span class="mono">{{ d.versioni.changed|join(', ') }}</span>. <a href="{{ url_for('versione', n=elenco[0].n, con='oggi') }}">{{ _('Vedi cosa è cambiato') }}</a></p>{% endif %}
+<form class="barra" method="post" action="{{ url_for('versione_salva') }}">{{ csrf_campo() }}<label class="cerca">{{ _('Nota (facoltativa)') }}<input name="testo" maxlength="200" placeholder="{{ _('Prima di cambiare linea') }}"></label><button class="secondario">{{ _('Salva una versione adesso') }}</button></form>
+<section class="pannello">{% if elenco %}<div class="scorri"><table class="fitta"><thead><tr><th>N.</th><th>{{ _('Quando') }}</th><th>{{ _('File cambiati') }}</th><th>{{ _('Nota') }}</th><th></th></tr></thead><tbody>
   {% for v in elenco %}<tr><td class="numero">{{ v.n }}</td><td class="intero"><a href="{{ url_for('versione', n=v.n) }}">{{ v.time|quando }}</a></td><td class="mono taglia">{{ v.files|join(', ') or '—' }}</td><td class="taglia">{{ v.text }}</td>
     <td class="fine-riga">{{ ripristina(v.n) }}</td></tr>{% endfor %}
-  </tbody></table></div>{% else %}<p class="vuoto">Ancora nessuna versione: la prima nasce alla prossima conferma.</p>{% endif %}</section>
-<p class="fondo nota">Firewallo ne fa una ogni volta che confermi regole con file cambiati e tiene le ultime 100. Contengono regole, NAT, blocchi e firewallo.conf; non le interfacce di rete e sysctl. Restano sul firewall: per una copia fuori usa Backup.</p>
-{% else %}<section class="pannello"><p class="vuoto">{% if d.errore %}Le versioni tornano visibili quando il firewall risponde.{% else %}Questo Firewallo non sa ancora tenere le versioni: aggiorna il pacchetto.{% endif %}</p></section>{% endif %}
+  </tbody></table></div>{% else %}<p class="vuoto">{{ _('Ancora nessuna versione: la prima nasce alla prossima conferma.') }}</p>{% endif %}</section>
+<p class="fondo nota">{{ _('Firewallo ne fa una ogni volta che confermi regole con file cambiati e tiene le ultime 100. Contengono regole, NAT, blocchi e firewallo.conf; non le interfacce di rete e sysctl. Restano sul firewall: per una copia fuori usa Backup.') }}</p>
+{% else %}<section class="pannello"><p class="vuoto">{% if d.errore %}{{ _('Le versioni tornano visibili quando il firewall risponde.') }}{% else %}{{ _('Questo Firewallo non sa ancora tenere le versioni: aggiorna il pacchetto.') }}{% endif %}</p></section>{% endif %}
 {% endblock %}

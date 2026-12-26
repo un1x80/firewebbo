@@ -1,21 +1,21 @@
 {% extends 'base.html' %}
 {% from '_pezzi.html' import csrf_campo, quale, campo with context %}
-{% block titolo %}{{ 'Modifica regola' if cambio else 'Nuova regola' }} su siti e app{% endblock %}
+{% block titolo %}{{ _('Modifica regola su siti e app') if cambio else _('Nuova regola su siti e app') }}{% endblock %}
 {% block contenuto %}
-<div class="barra"><h2>{{ 'Modifica regola' if cambio else 'Nuova regola' }} su siti e app</h2></div>
+<div class="barra"><h2>{{ _('Modifica regola su siti e app') if cambio else _('Nuova regola su siti e app') }}</h2></div>
 <form method="post" action="{{ url_for('siti_salva') }}">{{ csrf_campo() }}{{ quale(cambio) }}
 <div class="griglia">
-  <section class="pannello largo12"><header><h2>Generale</h2></header><div class="dentro"><div class="coppia">{{ campo('Nome', 'nome', modulo.nome, 'niente social', 'required maxlength=40 pattern="[A-Za-z0-9][A-Za-z0-9 _.\\-]*" title="Lettere senza accenti, numeri, spazi e _ . -" autofocus'|safe) }}
-    <fieldset class="scelte"><legend>Azione</legend><label class="spunta"><input type="radio" name="azione" value="block"{% if modulo.azione != 'alert' %} checked{% endif %}>Blocca</label><label class="spunta"><input type="radio" name="azione" value="alert"{% if modulo.azione == 'alert' %} checked{% endif %}>Segnala soltanto</label></fieldset></div>
-    <label class="spunta"><input type="checkbox" name="accesa" value="1"{% if modulo.accesa %} checked{% endif %}>Regola accesa</label></div></section>
-  <section class="pannello largo4"><header><h2>Origine</h2></header><div class="dentro">{{ campo('Indirizzi o reti', 'da', modulo.da, 'Tutti, o 10.0.0.0/24, 10.1.0.7') }}{{ campo('Tranne', 'da_no', modulo.da_no, 'Nessuno, o 10.0.0.5') }}</div></section>
-  <section class="pannello largo4"><header><h2>Destinazione</h2></header><div class="dentro">{{ campo('Indirizzi o reti', 'a', modulo.a, 'Qualsiasi') }}{{ campo('Tranne', 'a_no', modulo.a_no, 'Nessuno') }}</div></section>
-  <section class="pannello largo4"><header><h2>Servizio</h2></header><div class="dentro"><div class="coppia"><label>Protocollo<select name="proto">{% for k, v in (('', 'TCP e UDP'), ('tcp', 'TCP'), ('udp', 'UDP')) %}<option value="{{ k }}"{% if k == (modulo.proto or '') %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>{{ campo('Porta', 'porta', modulo.porta, 'Tutte, 443 o 8000-8010') }}</div>
-    <label class="spunta alto"><input type="checkbox" name="quic" value="1"{% if modulo.quic %} checked{% endif %}><span>Rifiuta QUIC<small>Su QUIC (UDP 443) il nome del sito non si vede: rifiutandolo il browser passa a TCP. Vale per tutti i siti di questa origine e destinazione. Se segnali soltanto non viene rifiutato.</small></span></label></div></section>
-  <section class="pannello largo12"><header><h2>Siti e app</h2><span class="nota">Almeno uno, scritto o scelto dall'elenco</span></header><div class="dentro">
-    <label>Siti scritti da te<textarea name="siti" rows="3" placeholder="example.com, altro.it" spellcheck="false">{{ modulo.siti }}</textarea></label>
-    <p class="nota">Un sito vale anche per tutti i suoi sottodomini. Separali con una virgola, uno spazio o a capo; va bene anche un indirizzo copiato dal browser.</p>
-    <div class="servizi spunte">{% for n in d.siti.services %}<label class="spunta"><input type="checkbox" name="servizio" value="{{ n }}"{% if n in modulo.servizi %} checked{% endif %}>{{ n }}</label>{% endfor %}</div></div></section>
+  <section class="pannello largo12"><header><h2>{{ _('Generale') }}</h2></header><div class="dentro"><div class="coppia">{{ campo(_('Nome'), 'nome', modulo.nome, _('niente social'), 'required maxlength=40 pattern="[A-Za-z0-9][A-Za-z0-9 _.\\-]*" title="'|safe ~ _('Lettere senza accenti, numeri, spazi e _ . -') ~ '" autofocus'|safe) }}
+    <fieldset class="scelte"><legend>{{ _('Azione') }}</legend><label class="spunta"><input type="radio" name="azione" value="block"{% if modulo.azione != 'alert' %} checked{% endif %}>{{ _('Blocca') }}</label><label class="spunta"><input type="radio" name="azione" value="alert"{% if modulo.azione == 'alert' %} checked{% endif %}>{{ _('Segnala soltanto') }}</label></fieldset></div>
+    <label class="spunta"><input type="checkbox" name="accesa" value="1"{% if modulo.accesa %} checked{% endif %}>{{ _('Regola accesa') }}</label></div></section>
+  <section class="pannello largo4"><header><h2>{{ _('Origine') }}</h2></header><div class="dentro">{{ campo(_('Indirizzi o reti'), 'da', modulo.da, _('Tutti, o 10.0.0.0/24, 10.1.0.7')) }}{{ campo(_('Tranne'), 'da_no', modulo.da_no, _('Nessuno, o 10.0.0.5')) }}</div></section>
+  <section class="pannello largo4"><header><h2>{{ _('Destinazione') }}</h2></header><div class="dentro">{{ campo(_('Indirizzi o reti'), 'a', modulo.a, _('Qualsiasi')) }}{{ campo(_('Tranne'), 'a_no', modulo.a_no, _('Nessuno')) }}</div></section>
+  <section class="pannello largo4"><header><h2>{{ _('Servizio') }}</h2></header><div class="dentro"><div class="coppia"><label>{{ _('Protocollo') }}<select name="proto">{% for k, v in (('', _('TCP e UDP')), ('tcp', 'TCP'), ('udp', 'UDP')) %}<option value="{{ k }}"{% if k == (modulo.proto or '') %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>{{ campo(_('Porta'), 'porta', modulo.porta, _('Tutte, 443 o 8000-8010')) }}</div>
+    <label class="spunta alto"><input type="checkbox" name="quic" value="1"{% if modulo.quic %} checked{% endif %}><span>{{ _('Rifiuta QUIC') }}<small>{{ _('Su QUIC (UDP 443) il nome del sito non si vede: rifiutandolo il browser passa a TCP. Vale per tutti i siti di questa origine e destinazione. Se segnali soltanto non viene rifiutato.') }}</small></span></label></div></section>
+  <section class="pannello largo12"><header><h2>{{ _('Siti e app') }}</h2><span class="nota">{{ _("Almeno uno, scritto o scelto dall'elenco") }}</span></header><div class="dentro">
+    <label>{{ _('Siti scritti da te') }}<textarea name="siti" rows="3" placeholder="example.com, altro.it" spellcheck="false">{{ modulo.siti }}</textarea></label>
+    <p class="nota">{{ _('Un sito vale anche per tutti i suoi sottodomini. Separali con una virgola, uno spazio o a capo; va bene anche un indirizzo copiato dal browser.') }}</p>
+    <div class="servizi spunte">{% for n in d.siti.services %}<label class="spunta"><input type="checkbox" name="servizio" value="{{ n }}"{% if n in modulo.servizi %} checked{% endif %}>{{ _(n) }}</label>{% endfor %}</div></div></section>
 </div>
-<div class="fondo"><button>Salva</button><a class="bottone secondario" href="{{ url_for('dpi') }}">Annulla</a><span class="nota">Vale solo per IPv4. Diventa attiva con Applica.</span></div></form>
+<div class="fondo"><button>{{ _('Salva') }}</button><a class="bottone secondario" href="{{ url_for('dpi') }}">{{ _('Annulla') }}</a><span class="nota">{{ _('Vale solo per IPv4. Diventa attiva con Applica.') }}</span></div></form>
 {% endblock %}

@@ -30,6 +30,16 @@ le singole connessioni. File e backup fino a 64 KB.
 Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https (nginx, Caddy) e avviala con
 `FIREWEBBO_HTTPS=1`: senza https le password passano in chiaro.
 
+## Lingue
+
+Firewebbo parla italiano e inglese. Usa la lingua del browser; ognuno può cambiarla dalla pagina di accesso o dal menù
+con il proprio nome, e la scelta resta. I messaggi che arrivano dal firewall seguono la lingua di Firewallo, in
+Interfacce e zone, "Lingua dei messaggi".
+
+Per aggiungere una lingua copia `firewebbo/lingue/en.json` in `firewebbo/lingue/<sigla>.json`, per esempio `de.json`,
+e traduci la parte destra di ogni riga. `{p1}` e gli altri nomi tra graffe, `<b>` e `<code>` restano come sono.
+Per controllare che non manchi niente: `.venv/bin/python -m unittest tests/test_lingue.py`.
+
 ## BlueView: errore di certificato nella cornice
 
 La cornice di BlueView la apre il browser, non Firewebbo: per questo in Firewebbo non c'è una spunta per ignorare il certificato.
@@ -65,4 +75,4 @@ la conferma non può arrivare e dopo 60 secondi tornano quelle di prima.
 
 ## Prove
 
-    .venv/bin/python -m unittest tests/test_firewebbo.py
+    .venv/bin/python -m unittest tests/test_lingue.py tests/test_firewebbo.py

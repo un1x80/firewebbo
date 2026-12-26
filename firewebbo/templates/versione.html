@@ -1,18 +1,18 @@
 {% extends 'base.html' %}
 {% from '_pezzi.html' import ripristina with context %}
-{% block titolo %}Versione {{ n }}{% endblock %}
+{% block titolo %}{{ _('Versione {p1}', p1=n) }}{% endblock %}
 {% block contenuto %}
-<div class="barra"><h2>Versione {{ n }}{% if questa %} del {{ questa.time|quando }}{% endif %}{% if questa and questa.text %} <small>{{ questa.text }}</small>{% endif %}</h2><a class="destra" href="{{ url_for('versioni') }}">Tutte le versioni</a>{% if questa %}{{ ripristina(n) }}{% endif %}</div>
+<div class="barra"><h2>{{ _('Versione {p1}', p1=n) }}{% if questa %} {{ _('del {p1}', p1=(questa.time|quando)) }}{% endif %}{% if questa and questa.text %} <small>{{ questa.text }}</small>{% endif %}</h2><a class="destra" href="{{ url_for('versioni') }}">{{ _('Tutte le versioni') }}</a>{% if questa %}{{ ripristina(n) }}{% endif %}</div>
 {% if questa %}
-<div class="griglia"><nav class="pannello largo4" aria-label="Contenuto della versione"><header><h2>Confronti</h2></header><ul class="elenco-file">
-  <li><a href="{{ url_for('versione', n=n) }}"{% if not nome and con != 'oggi' %} class="qui" aria-current="page"{% endif %}>Cosa è cambiato in questa versione<small>{{ 'rispetto alla ' ~ prima if prima else 'è la più vecchia che c\'è' }}</small></a></li>
-  <li><a href="{{ url_for('versione', n=n, con='oggi') }}"{% if not nome and con == 'oggi' %} class="qui" aria-current="page"{% endif %}>Cosa è cambiato da allora a oggi<small>rispetto ai file di adesso</small></a></li></ul>
-  <header><h2>File com'erano</h2></header><ul class="elenco-file">{% for f in d.file.files %}<li><a class="mono{{ ' qui' if f == nome }}" href="{{ url_for('versione', n=n, file=f) }}"{% if f == nome %} aria-current="page"{% endif %}>{{ f }}</a></li>{% endfor %}</ul></nav>
+<div class="griglia"><nav class="pannello largo4" aria-label="{{ _('Contenuto della versione') }}"><header><h2>{{ _('Confronti') }}</h2></header><ul class="elenco-file">
+  <li><a href="{{ url_for('versione', n=n) }}"{% if not nome and con != 'oggi' %} class="qui" aria-current="page"{% endif %}>{{ _('Cosa è cambiato in questa versione') }}<small>{{ _('rispetto alla {p1}', p1=prima) if prima else _('è la più vecchia che c\'è') }}</small></a></li>
+  <li><a href="{{ url_for('versione', n=n, con='oggi') }}"{% if not nome and con == 'oggi' %} class="qui" aria-current="page"{% endif %}>{{ _('Cosa è cambiato da allora a oggi') }}<small>{{ _('rispetto ai file di adesso') }}</small></a></li></ul>
+  <header><h2>{{ _("File com'erano") }}</h2></header><ul class="elenco-file">{% for f in d.file.files %}<li><a class="mono{{ ' qui' if f == nome }}" href="{{ url_for('versione', n=n, file=f) }}"{% if f == nome %} aria-current="page"{% endif %}>{{ f }}</a></li>{% endfor %}</ul></nav>
 <div class="largo8 pila">
-{% if nome %}<section class="pannello"><header><h2 class="mono taglia">{{ nome }}</h2></header><pre>{{ testo or 'File vuoto.' }}</pre></section>
+{% if nome %}<section class="pannello"><header><h2 class="mono taglia">{{ nome }}</h2></header><pre>{{ testo or _('File vuoto.') }}</pre></section>
 {% elif differenze %}{% for f in differenze %}<section class="pannello"><header><h2 class="mono taglia">{{ f.nome }}</h2></header><pre class="diff">{% for tipo, r in f.righe %}<span{% if tipo %} class="{{ tipo }}"{% endif %}>{{ r }}
 </span>{% endfor %}</pre></section>{% endfor %}
-{% elif differenze is not none %}<section class="pannello"><p class="vuoto">{% if con != 'oggi' and not prima %}È la versione più vecchia: non c'è niente con cui confrontarla.{% else %}Nessuna differenza.{% endif %}</p></section>{% endif %}
+{% elif differenze is not none %}<section class="pannello"><p class="vuoto">{% if con != 'oggi' and not prima %}{{ _("È la versione più vecchia: non c'è niente con cui confrontarla.") }}{% else %}{{ _('Nessuna differenza.') }}{% endif %}</p></section>{% endif %}
 </div></div>
-{% else %}<section class="pannello"><p class="vuoto">{% if d.errore %}La versione torna visibile quando il firewall risponde.{% else %}Questa versione non c'è: Firewallo tiene solo le ultime 100.{% endif %}</p></section>{% endif %}
+{% else %}<section class="pannello"><p class="vuoto">{% if d.errore %}{{ _('La versione torna visibile quando il firewall risponde.') }}{% else %}{{ _("Questa versione non c'è: Firewallo tiene solo le ultime 100.") }}{% endif %}</p></section>{% endif %}
 {% endblock %}

@@ -1,27 +1,27 @@
 {% extends 'base.html' %}
 {% from '_pezzi.html' import csrf_campo with context %}
-{% block titolo %}Protezione DoS{% endblock %}
+{% block titolo %}{{ _('Protezione DoS') }}{% endblock %}
 {% block contenuto %}
 {% if d.dos %}
 <form method="post" action="{{ url_for('dos_salva') }}">{{ csrf_campo() }}
-<section class="pannello"><header><h2>Limiti contro i flood</h2><span class="nota">Traffico che arriva dalla WAN{% if d.dos.interfaces %}: <span class="mono">{{ d.dos.interfaces|unique|join(', ') }}</span>{% endif %}</span></header>
+<section class="pannello"><header><h2>{{ _('Limiti contro i flood') }}</h2><span class="nota">{{ _('Traffico che arriva dalla WAN') }}{% if d.dos.interfaces %}: <span class="mono">{{ d.dos.interfaces|unique|join(', ') }}</span>{% endif %}</span></header>
   <div class="scorri"><table class="dos"><thead>
-    <tr><th rowspan="2">Attacco</th><th colspan="4" scope="colgroup">Per indirizzo di origine</th><th colspan="4" scope="colgroup">Per indirizzo di destinazione</th></tr>
-    <tr>{% for _ in range(2) %}<th>Attivo</th><th>Pacchetti al secondo</th><th>Burst</th><th>Scartati</th>{% endfor %}</tr></thead><tbody>
-  {% for r in righe %}<tr><td><b>{{ r.nome }}</b><small>{{ r.spiega }}</small></td>
-    {% for x in r.limiti %}{% set s = scritto.get(x.chiave, {}) %}{% set cosa = r.nome ~ (', per origine' if x.by == 'src' else ', per destinazione') %}
-    <td><input type="checkbox" name="acceso-{{ x.chiave }}" value="1" aria-label="{{ cosa }}: attivo"{% if (s.acceso if s else x.acceso) %} checked{% endif %}></td>
-    <td><input name="limite-{{ x.chiave }}" inputmode="numeric" maxlength="7" pattern="[1-9][0-9]*" aria-label="{{ cosa }}: pacchetti al secondo" value="{{ s.limite if s else x.limite }}"></td>
-    <td><input name="scorta-{{ x.chiave }}" inputmode="numeric" maxlength="7" pattern="[1-9][0-9]*" aria-label="{{ cosa }}: burst" value="{{ s.scorta if s else x.scorta }}"></td>
-    <td>{% if not x.loaded %}<span class="stato medio">Da applicare</span>{% elif x.packets is none %}—{% else %}<a href="{{ url_for('log', periodo='1d', filtro=x.log) }}" title="Vedi nei log">{{ x.packets|migliaia }}</a>{% endif %}</td>{% endfor %}</tr>
+    <tr><th rowspan="2">{{ _('Attacco') }}</th><th colspan="4" scope="colgroup">{{ _('Per indirizzo di origine') }}</th><th colspan="4" scope="colgroup">{{ _('Per indirizzo di destinazione') }}</th></tr>
+    <tr>{% for volta in range(2) %}<th>{{ _('Attivo') }}</th><th>{{ _('Pacchetti al secondo') }}</th><th>{{ _('Burst') }}</th><th>{{ _('Scartati') }}</th>{% endfor %}</tr></thead><tbody>
+  {% for r in righe %}<tr><td><b>{{ r.nome }}</b><small>{{ _(r.spiega) }}</small></td>
+    {% for x in r.limiti %}{% set s = scritto.get(x.chiave, {}) %}{% set cosa = (_('{p1}, per origine', p1=r.nome) if x.by == 'src' else _('{p1}, per destinazione', p1=r.nome)) %}
+    <td><input type="checkbox" name="acceso-{{ x.chiave }}" value="1" aria-label="{{ _('{p1}: attivo', p1=cosa) }}"{% if (s.acceso if s else x.acceso) %} checked{% endif %}></td>
+    <td><input name="limite-{{ x.chiave }}" inputmode="numeric" maxlength="7" pattern="[1-9][0-9]*" aria-label="{{ _('{p1}: pacchetti al secondo', p1=cosa) }}" value="{{ s.limite if s else x.limite }}"></td>
+    <td><input name="scorta-{{ x.chiave }}" inputmode="numeric" maxlength="7" pattern="[1-9][0-9]*" aria-label="{{ _('{p1}: burst', p1=cosa) }}" value="{{ s.scorta if s else x.scorta }}"></td>
+    <td>{% if not x.loaded %}<span class="stato medio">{{ _('Da applicare') }}</span>{% elif x.packets is none %}—{% else %}<a href="{{ url_for('log', periodo='1d', filtro=x.log) }}" title="{{ _('Vedi nei log') }}">{{ x.packets|migliaia }}</a>{% endif %}</td>{% endfor %}</tr>
   {% endfor %}</tbody></table></div></section>
-<div class="fondo"><button>Salva</button><span class="nota">Diventa attiva con Applica. I pacchetti scartati si contano dall'ultimo Applica.</span></div></form>
+<div class="fondo"><button>{{ _('Salva') }}</button><span class="nota">{{ _("Diventa attiva con Applica. I pacchetti scartati si contano dall'ultimo Applica.") }}</span></div></form>
 <div class="nota spiegazione">
-  <p><b>Come funziona.</b> Chi supera i pacchetti al secondo viene scartato finché non rallenta. Il burst è quanti pacchetti può mandare di colpo prima che il limite scatti.</p>
-  <p>Contano i ping e le connessioni aperte da internet, anche quelle già in corso. Le risposte a connessioni aperte da LAN e DMZ, come i download, non contano.</p>
-  <p><b>Per origine</b> il limite ferma chi attacca da pochi indirizzi, non un attacco con indirizzi falsi, dove ogni pacchetto sembra arrivare da qualcuno di diverso.</p>
-  <p><b>Per destinazione</b> il limite è la somma di tutti quelli che scrivono a quell'indirizzo pubblico: durante un attacco può restare fuori anche chi è in regola.</p>
-  <p>Se amministri il firewall da internet o attraverso una VPN, parti da limiti alti. Se resti fuori non confermare: dopo 60 secondi tornano le regole di prima.</p></div>
-{% elif d.stato %}<section class="pannello"><p class="vuoto">Questo Firewallo non ha ancora la protezione DoS: aggiornalo a una versione con il comando <code>firewallo-ctl dos</code>.</p></section>
-{% else %}<section class="pannello"><p class="vuoto">Torna visibile quando il firewall risponde.</p></section>{% endif %}
+  <p>{{ _h('<b>Come funziona.</b> Chi supera i pacchetti al secondo viene scartato finché non rallenta. Il burst è quanti pacchetti può mandare di colpo prima che il limite scatti.') }}</p>
+  <p>{{ _('Contano i ping e le connessioni aperte da internet, anche quelle già in corso. Le risposte a connessioni aperte da LAN e DMZ, come i download, non contano.') }}</p>
+  <p>{{ _h('<b>Per origine</b> il limite ferma chi attacca da pochi indirizzi, non un attacco con indirizzi falsi, dove ogni pacchetto sembra arrivare da qualcuno di diverso.') }}</p>
+  <p>{{ _h("<b>Per destinazione</b> il limite è la somma di tutti quelli che scrivono a quell'indirizzo pubblico: durante un attacco può restare fuori anche chi è in regola.") }}</p>
+  <p>{{ _('Se amministri il firewall da internet o attraverso una VPN, parti da limiti alti. Se resti fuori non confermare: dopo 60 secondi tornano le regole di prima.') }}</p></div>
+{% elif d.stato %}<section class="pannello"><p class="vuoto">{{ _h('Questo Firewallo non ha ancora la protezione DoS: aggiornalo a una versione con il comando <code>firewallo-ctl dos</code>.') }}</p></section>
+{% else %}<section class="pannello"><p class="vuoto">{{ _('Torna visibile quando il firewall risponde.') }}</p></section>{% endif %}
 {% endblock %}

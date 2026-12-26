@@ -4,9 +4,11 @@ import re
 import socket
 from collections import Counter
 
+from .lingua import N, T
+
 ZONE = ("lan", "wan", "dmz", "vpns", "fw")
 NOMI = {"lan": "LAN", "wan": "WAN", "dmz": "DMZ", "vpns": "VPN", "fw": "Firewall"}
-AZIONI = {"accept": "Accetta", "drop": "Scarta", "reject": "Rifiuta"}
+AZIONI = {"accept": N("Accetta"), "drop": N("Scarta"), "reject": N("Rifiuta")}
 OVUNQUE = {"0.0.0.0/0", "::/0"}
 # Paesi: "geo saddr != IT,FR" nei file; caricata diventa "ip saddr != @geo4_FR_IT" e la stessa cosa per ip6
 GEO_FILE = re.compile(r"\bgeo (saddr|daddr) (!= ?)?([A-Za-z]{2}(?:,[A-Za-z]{2})*)(?=\s|$)")
@@ -165,7 +167,7 @@ def leggi_nat(regola):
         r["interfaccia"] = m[1]
         r["altro"] = r["altro"].replace(m[0], " ", 1)
     if m := re.search(r"\b(?:(?:dnat|snat)(?: ip)? to (\S+)|(masquerade))", r["altro"]):
-        r["diventa"], r["masquerade"] = m[1] or "indirizzo dell'interfaccia", bool(m[2])
+        r["diventa"], r["masquerade"] = m[1] or T("indirizzo dell'interfaccia"), bool(m[2])
         r["altro"] = r["altro"].replace(m[0], " ", 1)
     r["altro"] = " ".join(r["altro"].split())
     return r
@@ -237,13 +239,17 @@ def comando_siti(f):
 
 
 # ---------- file e log ----------
-FILE = {"conf": ("firewallo.conf", "Interfacce, reti, DNS"), "nat": ("firewallo.nat", "NAT"),
-        "mangle": ("firewallo.mangle", "Marcature e MSS"), "routes": ("route/static", "Rotte statiche, una per riga"),
-        "route": ("firewallo.route", "Script tuo, eseguito a ogni avvio delle regole"),
-        "sites": ("suricata/sites", "Regole su siti e app, una per riga"),
-        "dpi": ("filter/dpi", "Traffico mandato a Suricata"), "interfaces": ("network/interfaces", "Rete della macchina"),
-        "sysctl": ("sysctl.d/firewallo.conf", "Impostazioni del kernel")}
-PERIODI = {"1m": "Ultimo minuto", "1h": "Ultima ora", "1d": "Ultimo giorno", "1w": "Ultima settimana"}
+FILE = {"conf": ("firewallo.conf", N("Interfacce, reti, DNS")), "nat": ("firewallo.nat", N("NAT")),
+        "mangle": ("firewallo.mangle", N("Marcature e MSS")), "routes": ("route/static", N("Rotte statiche, una per riga")),
+        "route": ("firewallo.route", N("Script tuo, eseguito a ogni avvio delle regole")),
+        "lines": ("route/lines", N("Linee SD-WAN, una per riga")), "profiles": ("route/profiles", N("Profili SD-WAN, uno per riga")),
+        "rules": ("route/rules", N("Regole di traffico SD-WAN, una per riga")),
+        "sites": ("suricata/sites", N("Regole su siti e app, una per riga")),
+        "dpi": ("filter/dpi", N("Traffico mandato a Suricata")), "interfaces": ("network/interfaces", N("Rete della macchina")),
+        "sysctl": ("sysctl.d/firewallo.conf", N("Impostazioni del kernel"))}
+# Servizi di Firewallo con una parte in italiano nel nome: il nome resta la chiave, qui solo per tradurlo quando si mostra
+SERVIZI = (N("HTTP - tutto il web in chiaro"), N("HTTPS-TLS - tutto il web cifrato"), N("RDP - Desktop remoto"), N("SMB - condivisioni Windows"))
+PERIODI = {"1m": N("Ultimo minuto"), "1h": N("Ultima ora"), "1d": N("Ultimo giorno"), "1w": N("Ultima settimana")}
 
 
 def voce_log(riga):
@@ -277,11 +283,11 @@ def scartati(testo, quanti=5):
 
 # ---------- protezione DoS ----------
 # Tipo -> nome, spiegazione e valori proposti (pacchetti al secondo, burst) per origine e per destinazione
-DOS = {"syn": ("SYN flood", "Richieste di connessione TCP", (50, 100), (500, 1000)),
-       "udp": ("UDP flood", "Tutto l'UDP, anche una VPN WireGuard che arriva da internet", (2000, 4000), (20000, 40000)),
-       "tcp": ("TCP flood", "Tutto il TCP, anche chi carica file su un tuo server", (5000, 10000), (50000, 100000)),
-       "icmp": ("ICMP flood", "Ping e messaggi di errore", (20, 50), (200, 500)),
-       "ip": ("IP flood", "Tutto il traffico insieme", (10000, 20000), (100000, 200000))}
+DOS = {"syn": ("SYN flood", N("Richieste di connessione TCP"), (50, 100), (500, 1000)),
+       "udp": ("UDP flood", N("Tutto l'UDP, anche una VPN WireGuard che arriva da internet"), (2000, 4000), (20000, 40000)),
+       "tcp": ("TCP flood", N("Tutto il TCP, anche chi carica file su un tuo server"), (5000, 10000), (50000, 100000)),
+       "icmp": ("ICMP flood", N("Ping e messaggi di errore"), (20, 50), (200, 500)),
+       "ip": ("IP flood", N("Tutto il traffico insieme"), (10000, 20000), (100000, 200000))}
 
 
 def limiti_dos(dati):
@@ -295,9 +301,9 @@ def limiti_dos(dati):
 
 
 # ---------- IPS ----------
-MODI_IPS = {"off": ("Spento", "Nessun controllo."),
-            "alert": ("Segnala", "Scrive gli attacchi negli avvisi e lascia passare tutto. Parti da qui per qualche giorno."),
-            "block": ("Blocca", "Ferma gli attacchi delle firme gravi e affidabili, gli altri li segnala soltanto.")}
+MODI_IPS = {"off": (N("Spento"), N("Nessun controllo.")),
+            "alert": (N("Segnala"), N("Scrive gli attacchi negli avvisi e lascia passare tutto. Parti da qui per qualche giorno.")),
+            "block": (N("Blocca"), N("Ferma gli attacchi delle firme gravi e affidabili, gli altri li segnala soltanto."))}
 
 
 def ips_da_caricare(ips):
@@ -311,6 +317,63 @@ def testo_rotta(r):
     if "error" in r:
         return r["text"]
     return f"{r['to']} via {r['via'] or '-'} dev {r['dev'] or '-'} metric {r['metric']} {r['comment']}".strip()
+
+
+# ---------- SD-WAN ----------
+SCELTE_SDWAN = {"first": (N("In ordine"), N("La prima linea dell'elenco che funziona.")),
+                "latency": (N("La più veloce"), N("Quella con la latenza più bassa.")),
+                "jitter": (N("La più regolare"), N("Quella con il jitter più basso: va bene per telefonate e video.")),
+                "loss": (N("La più affidabile"), N("Quella che perde meno pacchetti.")),
+                "balance": (N("Tutte insieme"), N("Divide le connessioni tra le linee, in base al peso."))}
+
+
+def testo_sdwan(r):
+    """Una linea, un profilo o una regola a parole: per vedere se è ancora la stessa e per il registro. Comincia dal nome."""
+    if "error" in r:
+        return r["text"]
+    nota = f" # {r['comment']}" if r["comment"] else ""
+    if "dev" in r:
+        return f"{r['name']} {r['dev']}{' via ' + r['via'] if r['via'] else ''} check {','.join(r['check'])}{nota}"
+    if "how" in r:
+        limiti = "".join(f" {k.replace('_', '-')} {r[k]}" for k in ("max_latency", "max_jitter", "max_loss") if r[k] is not None)
+        linee = ",".join(f"{x['name']}:{x['weight']}" for x in r["lines"])
+        return f"{r['name']} {r['how']} {linee}{limiti}{nota}"
+    return r["text"] + nota
+
+
+def elenco_sdwan(righe):
+    """Le righe con il testo e con il posto dove vanno spostandole su o giù."""
+    return [{**r, "testo": testo_sdwan(r), "su": r["n"] - 1 or None, "giu": r["n"] + 1 if r["n"] < len(righe) else None} for r in righe]
+
+
+def modulo_sdwan(r):
+    """I campi del modulo, da una riga letta dal firewall."""
+    if "dev" in r:
+        return {"nome": r["name"], "interfaccia": r["dev"], "gateway": r["via"], "prova": ", ".join(r["check"]), "nota": r["comment"]}
+    if "how" in r:
+        return {"nome": r["name"], "come": r["how"], "linee": [(x["name"], x["weight"]) for x in r["lines"]], "nota": r["comment"],
+                **{k: "" if r[v] is None else str(r[v]) for k, v in (("latenza", "max_latency"), ("jitter", "max_jitter"), ("persi", "max_loss"))}}
+    return {"usa": r["target"], "solo": r["only"], "entra": r["in"], "da": r["from"], "a": r["to"], "proto": r["proto"], "porte": r["ports"],
+            "dscp": "" if r["dscp"] is None else str(r["dscp"]), "nota": r["comment"]}
+
+
+def comando_sdwan(tipo, f):
+    """Le parole per firewallo-ctl sdwan, dopo add o edit. Quello che manca o è sbagliato lo dice lui."""
+    def elenco(testo):
+        return ",".join(testo.replace(",", " ").split())
+    if tipo == "linea":
+        parole, coppie = [f["nome"], f["interfaccia"]], (("via", f["gateway"]), ("check", elenco(f["prova"])))
+    elif tipo == "profilo":
+        linee = ",".join(n + (f":{p}" if p and f["come"] == "balance" else "") for n, p in f["linee"] if n)
+        parole, coppie = [f["nome"], f["come"], linee], (("max-latency", f["latenza"]), ("max-jitter", f["jitter"]), ("max-loss", f["persi"]))
+    else:
+        parole, coppie = [f["usa"]], (("in", f["entra"]), ("from", elenco(f["da"])), ("to", elenco(f["a"])))
+    for parola, valore in coppie:
+        parole += [parola, valore] if valore else []
+    if tipo == "regola":
+        # Le porte senza protocollo si mandano lo stesso: Firewallo le rifiuta, invece di perderle in silenzio
+        parole += [x for x in (f["proto"], elenco(f["porte"])) if x] + (["dscp", f["dscp"]] if f["dscp"] else []) + (["only"] if f["solo"] else [])
+    return parole + (["comment", f["nota"]] if f["nota"] else [])
 
 
 # ---------- blocchi proposti da BlueView ----------
@@ -367,21 +430,21 @@ def scelte_blocco(p, presenti):
         viste = [c for c in ([p["chain"]] if p["chain"] else []) + p["chains"] if c in presenti and "wan" in separa(c)]
         for z in dict.fromkeys(viste or [c for c in ("wan2fw", "wan2lan", "lan2wan") if c in presenti]):
             lato = _lato(z, R)
-            out.append({"id": f"ip-{z}", "zona": z, "titolo": f"Blocca {R} in {z}",
-                        "spiega": ("Tutto il traffico che arriva da questo indirizzo" if lato == "saddr" else
-                                   "Tutto il traffico diretto a questo indirizzo") + f" nella catena {z}" + (" (dove BlueView l'ha visto)" if viste else "") + ".",
+            out.append({"id": f"ip-{z}", "zona": z, "titolo": T("Blocca {ip} in {zona}", ip=R, zona=z),
+                        "spiega": T("Tutto il traffico che arriva da questo indirizzo, nella catena {zona}." if lato == "saddr" else
+                                    "Tutto il traffico diretto a questo indirizzo, nella catena {zona}.", zona=z) + (" " + T("BlueView l'ha visto qui.") if viste else ""),
                         "modulo": {"testo": f'{_fam(R)} {lato} {R} counter drop comment "BlueView blocco {R}"'}})
     if R and H and p["chain"] in presenti and _fam(R) == _fam(H) and p["port"] and p["proto"]:
         src, dst = (R, H) if p["dir"] == "in" else (H, R)
-        out.append({"id": f"connection-{p['chain']}", "zona": p["chain"], "titolo": f"Blocca solo questa connessione in {p['chain']}",
-                    "spiega": f"Da {src} verso {dst} porta {p['port']}/{p['proto']}.",
+        out.append({"id": f"connection-{p['chain']}", "zona": p["chain"], "titolo": T("Blocca solo questa connessione in {zona}", zona=p["chain"]),
+                    "spiega": T("Da {da} verso {a} porta {porta}.", da=src, a=dst, porta=f"{p['port']}/{p['proto']}"),
                     "modulo": {"proto": p["proto"], "porta": p["port"], "da": src, "a": dst, "sorgente": "",
                                "nome": f"BlueView blocco {p['host_name'] or H}"[:60], "azione": "drop", "log": ""}})
     if H:
         z = (separa(p["chain"])[1] if p["dir"] == "in" else separa(p["chain"])[0]) if p["chain"] else "lan"
         if f"{z}2wan" in presenti and z != "wan":
-            out.append({"id": f"host-{z}2wan", "zona": f"{z}2wan", "titolo": f"Isola {p['host_name'] or H} da internet in {z}2wan",
-                        "spiega": "Il dispositivo non esce più su internet (resta raggiungibile nella sua rete).",
+            out.append({"id": f"host-{z}2wan", "zona": f"{z}2wan", "titolo": T("Isola {nome} da internet in {zona}", nome=p["host_name"] or H, zona=f"{z}2wan"),
+                        "spiega": T("Il dispositivo non esce più su internet (resta raggiungibile nella sua rete)."),
                         "modulo": {"testo": f'{_fam(H)} saddr {H} counter drop comment "BlueView isolato {H}"'}})
     out.sort(key=lambda s: not s["id"].startswith(p["what"]))
     for s in out:

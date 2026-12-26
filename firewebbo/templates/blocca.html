@@ -1,22 +1,22 @@
 {% extends 'base.html' %}
-{% block titolo %}Blocca da BlueView{% endblock %}
+{% block titolo %}{{ _('Blocca da BlueView') }}{% endblock %}
 {% block contenuto %}
-<div class="barra"><h2>Blocca da BlueView</h2><a class="destra" href="{{ url_for('blueview') }}">Torna a BlueView</a></div>
+<div class="barra"><h2>{{ _('Blocca da BlueView') }}</h2><a class="destra" href="{{ url_for('blueview') }}">{{ _('Torna a BlueView') }}</a></div>
 <form method="get" action="{{ url_for('blueview_blocca') }}">
 {% for k, v in request.args.items() if k != 'scelta' %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
 <div class="griglia">
-  <section class="pannello largo12"><header><h2>Cosa ha visto BlueView</h2></header><div class="dentro">
-    {% if p.remote %}<p>Indirizzo esterno <b class="mono">{{ p.remote }}</b>{% if p.remote_name %} ({{ p.remote_name }}){% endif %}{% if p.country %} · {{ p.country }}{% endif %}</p>{% endif %}
-    {% if p.host %}<p>Dispositivo <b class="mono">{{ p.host }}</b>{% if p.host_name and p.host_name != p.host %} ({{ p.host_name }}){% endif %}</p>{% endif %}
-    {% if p.port or p.chain or p.chains %}<p>{% if p.port %}Porta {{ p.port }}/{{ p.proto }} · {% endif %}{% if p.chain or p.chains %}vista in {{ p.chain or p.chains | join(', ') }}{% endif %}</p>{% endif %}
-    <p class="nota">BlueView propone soltanto. Scegli cosa bloccare: si apre l'editor della regola in quella catena, già compilato, da correggere e salvare. Va in cima alla catena e diventa attiva con Applica.</p></div></section>
-  <section class="pannello largo12"><header><h2>Cosa bloccare</h2></header><div class="dentro">
+  <section class="pannello largo12"><header><h2>{{ _('Cosa ha visto BlueView') }}</h2></header><div class="dentro">
+    {% if p.remote %}<p>{{ _('Indirizzo esterno') }} <b class="mono">{{ p.remote }}</b>{% if p.remote_name %} ({{ p.remote_name }}){% endif %}{% if p.country %} · {{ p.country }}{% endif %}</p>{% endif %}
+    {% if p.host %}<p>{{ _('Dispositivo') }} <b class="mono">{{ p.host }}</b>{% if p.host_name and p.host_name != p.host %} ({{ p.host_name }}){% endif %}</p>{% endif %}
+    {% if p.port or p.chain or p.chains %}<p>{% if p.port %}{{ _('Porta {p1}/{p2} ·', p1=p.port, p2=p.proto) }} {% endif %}{% if p.chain or p.chains %}{{ _('vista in {p1}', p1=(p.chain or p.chains | join(', '))) }}{% endif %}</p>{% endif %}
+    <p class="nota">{{ _("BlueView propone soltanto. Scegli cosa bloccare: si apre l'editor della regola in quella catena, già compilato, da correggere e salvare. Va in cima alla catena e diventa attiva con Applica.") }}</p></div></section>
+  <section class="pannello largo12"><header><h2>{{ _('Cosa bloccare') }}</h2></header><div class="dentro">
     {% for s in scelte %}
     <label class="spunta"><input type="radio" name="scelta" value="{{ s.id }}"{% if loop.first %} checked{% endif %}><b>{{ s.titolo }}</b></label>
     <p class="nota">{{ s.spiega }}</p>
     <pre class="mono">{{ s.zona }}: {{ s.anteprima }}</pre>
-    {% else %}<p>Per questi dati non c'è una regola da proporre (catena sconosciuta o indirizzi non validi).</p>
+    {% else %}<p>{{ _("Per questi dati non c'è una regola da proporre (catena sconosciuta o indirizzi non validi).") }}</p>
     {% endfor %}</div></section>
 </div>
-<div class="fondo">{% if scelte %}<button>Apri nell'editor</button>{% endif %}<a class="bottone secondario" href="{{ url_for('blueview') }}">Annulla</a></div></form>
+<div class="fondo">{% if scelte %}<button>{{ _("Apri nell'editor") }}</button>{% endif %}<a class="bottone secondario" href="{{ url_for('blueview') }}">{{ _('Annulla') }}</a></div></form>
 {% endblock %}

@@ -2,39 +2,35 @@
 {% from '_pezzi.html' import csrf_campo, icona with context %}
 {% block titolo %}BlueView{% endblock %}
 {% macro modulo(testo) %}<form class="dentro" method="post" action="{{ url_for('blueview') }}">{{ csrf_campo() }}
-  <label>Indirizzo di BlueView per {{ fw.nome }}<input class="mono" name="indirizzo" value="{{ fw.blueview }}" placeholder="https://blueview.example.it/" maxlength="200"></label>
-  <label>Id del firewall in BlueView <span class="nota">(facoltativo: accesso senza password)</span><input class="mono" name="blueview_id" value="{{ fw.blueview_id }}" placeholder="fwallo" maxlength="32"></label>
-  <p class="nota">Con l'id, Firewebbo apre BlueView senza chiedere la password: in sola lettura e solo su questo firewall.
-    Serve BlueView in https. Senza l'id BlueView chiede il suo accesso.</p>
-  {% if fw.blueview_chiave %}<label class="spunta"><input type="checkbox" name="nuova_chiave" value="1"> Genera una chiave nuova (quella vecchia smette di valere)</label>{% endif %}
+  <label>{{ _('Indirizzo di BlueView per {p1}', p1=fw.nome) }}<input class="mono" name="indirizzo" value="{{ fw.blueview }}" placeholder="https://blueview.example.it/" maxlength="200"></label>
+  <label>{{ _('Id del firewall in BlueView') }} <span class="nota">{{ _('(facoltativo: accesso senza password)') }}</span><input class="mono" name="blueview_id" value="{{ fw.blueview_id }}" placeholder="fwallo" maxlength="32"></label>
+  <p class="nota">{{ _("Con l'id, Firewebbo apre BlueView senza chiedere la password: in sola lettura e solo su questo firewall. Serve BlueView in https. Senza l'id BlueView chiede il suo accesso.") }}</p>
+  {% if fw.blueview_chiave %}<label class="spunta"><input type="checkbox" name="nuova_chiave" value="1"> {{ _('Genera una chiave nuova (quella vecchia smette di valere)') }}</label>{% endif %}
   <div><button>{{ testo }}</button></div></form>{% endmacro %}
 {% macro istruzioni() %}<div class="nota">
-  <p><b>Da fare una volta su BlueView</b> (poi <code>docker compose up -d --force-recreate flowviz caddy</code>):</p>
-  <p>nel file <code>.env</code></p>
+  <p>{{ _h('<b>Da fare una volta su BlueView</b> (poi <code>docker compose up -d --force-recreate flowviz caddy</code>):') }}</p>
+  <p>{{ _h('nel file <code>.env</code>') }}</p>
   <pre class="mono">{{ fw.blueview_id | upper | replace('-', '_') }}_EMBED={{ fw.blueview_chiave }}
 BLUEVIEW_FRAME_ORIGINS={{ origine }}</pre>
-  <p>in <code>firewalls.json</code>, nella voce <code>"id": "{{ fw.blueview_id }}"</code></p>
+  <p>{{ _h('in <code>firewalls.json</code>, nella voce <code>"id": "{p1}"</code>', p1=fw.blueview_id) }}</p>
   <pre class="mono">"embed_key_env": "{{ fw.blueview_id | upper | replace('-', '_') }}_EMBED"</pre>
-  <p>Se più applicazioni o più Firewebbo mostrano BlueView, in <code>BLUEVIEW_FRAME_ORIGINS</code> vanno tutti i loro indirizzi, separati da spazi.
-    La chiave è un segreto come una password: chi la conosce vede questo firewall in BlueView.</p></div>{% endmacro %}
-{% macro certificato() %}<details class="nota"><summary>Firefox o Chrome danno errore di certificato?</summary>
-  <p>La cornice la apre il browser: Firewebbo non può ignorare il certificato al posto suo. Se BlueView usa la sua autorità interna
-    (<code>BLUEVIEW_TLS=internal</code>), il browser deve conoscerla. Si fa una volta per ogni computer.</p>
-  <p>1. Nella cartella di BlueView estrai il certificato dell'autorità:</p>
+  <p>{{ _h('Se più applicazioni o più Firewebbo mostrano BlueView, in <code>BLUEVIEW_FRAME_ORIGINS</code> vanno tutti i loro indirizzi, separati da spazi. La chiave è un segreto come una password: chi la conosce vede questo firewall in BlueView.') }}</p></div>{% endmacro %}
+{% macro certificato() %}<details class="nota"><summary>{{ _('Firefox o Chrome danno errore di certificato?') }}</summary>
+  <p>{{ _h('La cornice la apre il browser: Firewebbo non può ignorare il certificato al posto suo. Se BlueView usa la sua autorità interna (<code>BLUEVIEW_TLS=internal</code>), il browser deve conoscerla. Si fa una volta per ogni computer.') }}</p>
+  <p>{{ _("1. Nella cartella di BlueView estrai il certificato dell'autorità:") }}</p>
   <pre class="mono">docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./blueview-ca.crt</pre>
-  <p>2. In Firefox: Impostazioni, Privacy e sicurezza, Certificati, <b>Mostra certificati</b>, scheda <b>Autorità</b>, <b>Importa</b>.
-    Scegli il file e spunta la fiducia per i siti web. In Chrome: Impostazioni, Privacy e sicurezza, Sicurezza, <b>Gestisci certificati</b>.</p>
-  <p>3. Ricarica questa pagina.</p>
-  <p>Accettare l'eccezione a mano non basta: il certificato cambia ogni poche ore.</p></details>{% endmacro %}
+  <p>{{ _h('2. In Firefox: Impostazioni, Privacy e sicurezza, Certificati, <b>Mostra certificati</b>, scheda <b>Autorità</b>, <b>Importa</b>. Scegli il file e spunta la fiducia per i siti web. In Chrome: Impostazioni, Privacy e sicurezza, Sicurezza, <b>Gestisci certificati</b>.') }}</p>
+  <p>{{ _('3. Ricarica questa pagina.') }}</p>
+  <p>{{ _("Accettare l'eccezione a mano non basta: il certificato cambia ogni poche ore.") }}</p></details>{% endmacro %}
 {# Nella cornice c'è già il nome BlueView: qui il titolo resta solo per chi usa un lettore di schermo #}
-{% block testata %}{% if fw.blueview %}<h1 class="nascosto">BlueView</h1><span class="nota">{% if sorgente != fw.blueview %}Sola lettura, solo per questo firewall.{% elif altrove %}<b>Se BlueView continua a chiedere la password</b>, apri Firewebbo con lo stesso indirizzo di BlueView, oppure indica l'id del firewall in BlueView.{% else %}BlueView ha il suo accesso, separato da Firewebbo.{% endif %}</span>
-  <a class="bottone secondario" href="{{ fw.blueview }}" target="_blank" rel="noopener noreferrer">Apri a parte</a>
-  <details class="tendina larga"><summary class="bottone secondario">Impostazioni{{ icona('giu') }}</summary><div>{{ modulo('Salva') }}{% if fw.blueview.startswith('https:') %}{{ certificato() }}{% endif %}{% if fw.blueview_chiave %}{{ istruzioni() }}{% endif %}</div></details>{% else %}{{ super() }}{% endif %}{% endblock %}
+{% block testata %}{% if fw.blueview %}<h1 class="nascosto">BlueView</h1><span class="nota">{% if sorgente != fw.blueview %}{{ _('Sola lettura, solo per questo firewall.') }}{% elif altrove %}{{ _h("<b>Se BlueView continua a chiedere la password</b>, apri Firewebbo con lo stesso indirizzo di BlueView, oppure indica l'id del firewall in BlueView.") }}{% else %}{{ _('BlueView ha il suo accesso, separato da Firewebbo.') }}{% endif %}</span>
+  <a class="bottone secondario" href="{{ fw.blueview }}" target="_blank" rel="noopener noreferrer">{{ _('Apri a parte') }}</a>
+  <details class="tendina larga"><summary class="bottone secondario">{{ _('Impostazioni') }}{{ icona('giu') }}</summary><div>{{ modulo(_('Salva')) }}{% if fw.blueview.startswith('https:') %}{{ certificato() }}{% endif %}{% if fw.blueview_chiave %}{{ istruzioni() }}{% endif %}</div></details>{% else %}{{ super() }}{% endif %}{% endblock %}
 {% block tipo_main %}{% if fw.blueview %} class="piena"{% endif %}{% endblock %}
 {% block contenuto %}
 {% if fw.blueview %}
 <iframe class="cornice" src="{{ sorgente }}"{% if origine %} data-blueview="{{ g.cornice }}" data-blocca="{{ url_for('blueview_blocca') }}"{% endif %} title="BlueView" allow="fullscreen" referrerpolicy="no-referrer" sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox"></iframe>
 {% else %}
-<div class="griglia"><section class="pannello largo8"><header><h2>Collega BlueView</h2></header>{{ modulo('Collega') }}</section></div>
+<div class="griglia"><section class="pannello largo8"><header><h2>{{ _('Collega BlueView') }}</h2></header>{{ modulo(_('Collega')) }}</section></div>
 {% endif %}
 {% endblock %}

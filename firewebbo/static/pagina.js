@@ -1,3 +1,6 @@
+// I testi nella lingua della pagina: li scrive il server (lingua.py, NELLA_PAGINA)
+const TESTI = JSON.parse(document.querySelector("#testi")?.textContent || "{}");
+const T = (testo) => TESTI[testo] || testo;
 // Conto alla rovescia delle regole in prova: a zero ricarica, e la pagina dice com'è andata.
 // GET della pagina, non reload: dopo un invio di modulo reload lo rimanderebbe.
 const striscia = document.querySelector("[data-secondi]");
@@ -18,7 +21,7 @@ document.addEventListener("submit", (e) => {
   const b = e.submitter || e.target.querySelector("button");
   if (!b || b.dataset.attesa === "") return;
   b.disabled = true;
-  b.textContent = b.dataset.attesa || "Un momento…";
+  b.textContent = b.dataset.attesa || T("Un momento…");
 });
 // Tornando indietro col browser i bottoni restano come li ha lasciati: si ricarica
 addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
@@ -47,7 +50,7 @@ if (filtri) {
       viste += si;
     }
     nessuna.hidden = viste > 0;
-    document.querySelector("#quante").textContent = viste === righe.length ? `${viste} regole` : `${viste} di ${righe.length} regole`;
+    document.querySelector("#quante").textContent = viste === righe.length ? T("{p1} regole").replace("{p1}", viste) : T("{n} di {tutte} regole").replace("{n}", viste).replace("{tutte}", righe.length);
     const q = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
     history.replaceState(null, "", location.pathname + (q.size ? "?" + q : "") + location.hash);
     // "Aggiungi regola" parte dalle zone che si stanno guardando
@@ -125,7 +128,7 @@ const bottoneLog = document.querySelector("#log-nel-testo");
 if (bottoneLog) {
   const { testo, zona_da, zona_a } = bottoneLog.form.elements;
   const zona = () => `${zona_da.value}2${zona_a.value}`;
-  const dice = () => { bottoneLog.textContent = haLog(testo.value) ? "Togli log" : "Aggiungi log"; };
+  const dice = () => { bottoneLog.textContent = haLog(testo.value) ? T("Togli log") : T("Aggiungi log"); };
   bottoneLog.addEventListener("click", () => {
     testo.value = haLog(testo.value) ? toglieLog(testo.value) : metteLog(testo.value, zona());
     dice();
@@ -142,7 +145,7 @@ if (bottoneLog) {
 }
 
 // Paesi: i nomi al posto delle sigle, che così si trovano anche con la ricerca della tabella
-const nomi = new Intl.DisplayNames(["it"], { type: "region" });
+const nomi = new Intl.DisplayNames([document.documentElement.lang], { type: "region" });
 const nomePaese = (sigla) => { try { return nomi.of(sigla); } catch { return sigla; } };
 document.querySelectorAll("[data-paesi]").forEach((s) => {
   s.title = s.textContent;
@@ -171,14 +174,14 @@ document.querySelectorAll(".da-dove").forEach((q) => {
   if (modo) modo.addEventListener("change", mostra);
   if (quali && elencoPaesi) {
     const vero = quali.querySelector("input");
-    const cerca = Object.assign(document.createElement("input"), { placeholder: "Scrivi il nome, per esempio Italia", autocomplete: "off" });
+    const cerca = Object.assign(document.createElement("input"), { placeholder: T("Scrivi il nome, per esempio Italia"), autocomplete: "off" });
     const scelti = Object.assign(document.createElement("div"), { className: "scelti" });
     const opzioni = [...elencoPaesi.options].map((o) => ({ nome: o.value, sigla: o.dataset.codice }));
     let sigle = vero.value.split(/[\s,]+/).filter(Boolean);
     const scrivi = () => {
       vero.value = sigle.join(",");
       scelti.replaceChildren(...sigle.map((s) => {
-        const b = Object.assign(document.createElement("button"), { type: "button", title: "Togli", textContent: `${(opzioni.find((o) => o.sigla === s) || { nome: s }).nome} ×` });
+        const b = Object.assign(document.createElement("button"), { type: "button", title: T("Togli"), textContent: `${(opzioni.find((o) => o.sigla === s) || { nome: s }).nome} ×` });
         b.addEventListener("click", () => { sigle = sigle.filter((x) => x !== s); scrivi(); });
         return b;
       }));
@@ -189,7 +192,7 @@ document.querySelectorAll(".da-dove").forEach((q) => {
       if (!t) return cerca.setCustomValidity("");
       const pezzi = opzioni.filter((o) => o.nome.toLowerCase().includes(t));
       const o = opzioni.find((x) => x.nome.toLowerCase() === t || x.sigla.toLowerCase() === t) || (pezzi.length === 1 && pezzi[0]);
-      cerca.setCustomValidity(o ? "" : "Scegli un paese dall'elenco");
+      cerca.setCustomValidity(o ? "" : T("Scegli un paese dall'elenco"));
       if (!o) return cerca.reportValidity();
       if (!sigle.includes(o.sigla)) sigle.push(o.sigla);
       cerca.value = "";

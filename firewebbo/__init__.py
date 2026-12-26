@@ -11,11 +11,14 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from pathlib import Path
 
-from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from . import db, firewall, regole
+from flask import flash as _flash
+
+from . import db, firewall, lingua, regole
 from .firewall import ErroreFirewall, Firewall, NonRaggiungibile
+from .lingua import N, T
 
 SECONDI_PROVA = 60
 ATTESA_LUNGA = 240  # Suricata riprova tutte le firme: con l'IPS acceso ci mette anche più di un minuto
@@ -23,6 +26,11 @@ PERIODI_IPS = {k: v for k, v in regole.PERIODI.items() if k != "1m"}      # Suri
 MASSIMO = 64 * 1024  # file modificabili e backup: viaggiano come argomento di un comando
 TENTATIVI, FINESTRA = 5, 300  # accessi sbagliati dallo stesso indirizzo, in secondi
 PASSWORD_FINTA = generate_password_hash(secrets.token_hex())
+
+
+def flash(testo, tipo, **valori):
+    """Un avviso, nella lingua di chi guarda: si scrive in italiano, con {nome} al posto dei valori."""
+    _flash(str(T(testo, **valori)), tipo)
 
 
 def prepara_cartella(cartella):
@@ -74,11 +82,13 @@ def crea_app(cartella=None):
         SESSION_COOKIE_SECURE=os.environ.get("FIREWEBBO_HTTPS") == "1",
         PERMANENT_SESSION_LIFETIME=8 * 3600, MAX_CONTENT_LENGTH=256 * 1024)
     app.teardown_appcontext(db.chiudi)
-    app.jinja_env.filters["quando"] = lambda t: time.strftime("%d/%m/%Y %H:%M", time.localtime(t))
-    app.jinja_env.filters["migliaia"] = lambda n: f"{n:,}".replace(",", ".")
+    app.jinja_env.filters["quando"] = lingua.data
+    app.jinja_env.filters["migliaia"] = lingua.numero
     app.jinja_env.filters["paesi"] = regole.paesi
     app.jinja_env.filters["eccezioni"] = regole.eccezioni
-    app.jinja_env.globals.update(ZONE=regole.ZONE, NOMI=regole.NOMI, AZIONI=regole.AZIONI, separa=regole.separa)
+    app.jinja_env.globals.update(ZONE=regole.ZONE, NOMI=regole.NOMI, AZIONI=regole.AZIONI, separa=regole.separa,
+                                 _=lingua.html, _h=lingua.html_ricco, LINGUA=lingua.scelta, LINGUE=lingua.NOMI,
+                                 TESTI_JS=lambda: {t: T(t) for t in lingua.NELLA_PAGINA})
 
     # ---------- accesso ----------
     @app.before_request
@@ -95,7 +105,7 @@ def crea_app(cartella=None):
             atteso, dato = session.get("csrf", ""), request.form.get("csrf", "")
             if not atteso or not hmac.compare_digest(atteso.encode(), dato.encode()):
                 abort(400)
-        if g.utente is None and request.endpoint != "entra":
+        if g.utente is None and request.endpoint not in ("entra", "cambia_lingua"):
             return redirect(url_for("entra"))
         return None
 
@@ -134,13 +144,27 @@ def crea_app(cartella=None):
             giusta = check_password_hash(trovato["password"] if trovato else PASSWORD_FINTA,
                                          request.form.get("password", ""))
             if trovato and giusta:
+                chiesta = session.get("lingua")            # scelta poco fa in questa pagina: diventa la sua
                 session.clear()
+                if chiesta:
+                    db.scrivi("UPDATE utenti SET lingua=? WHERE id=?", chiesta, trovato["id"])
                 session["utente"], session["sigla"] = trovato["id"], trovato["password"][-16:]
                 session.permanent = True
                 return redirect(url_for("panoramica"))
             db.scrivi("INSERT INTO accessi_falliti VALUES (?,?)", ora, request.remote_addr)
             flash("Nome o password sbagliati.", "male")
         return render_template("entra.html", vuoto=not db.righe("SELECT 1 FROM utenti LIMIT 1"))
+
+    @app.post("/lingua")
+    def cambia_lingua():
+        nuova = request.form.get("lingua")
+        if nuova not in lingua.TESTI:
+            abort(400)
+        session["lingua"] = nuova
+        if g.utente:
+            db.scrivi("UPDATE utenti SET lingua=? WHERE id=?", nuova, g.utente["id"])
+        # Si torna alla pagina di prima; il browser non dice quale era (Referrer-Policy)
+        return redirect(url_for("panoramica" if g.utente else "entra"))
 
     @app.post("/esci")
     def esci():
@@ -212,7 +236,7 @@ def crea_app(cartella=None):
             return redirect(url_for("regole_zona", zona=dove[7:]))
         if dove == "regole":
             return redirect(url_for("regole_inizio"))
-        return redirect(url_for(dove if dove in ("nat", "dpi", "dos", "ips", "rete") else "panoramica"))
+        return redirect(url_for(dove if dove in ("nat", "dpi", "dos", "ips", "rete", "rotte", "sdwan") else "panoramica"))
 
     def cambia(azione, dettaglio, *comando, fatto=None, attesa=45):
         """Come agisci, per i comandi che scrivono nei file: la modifica va poi applicata."""
@@ -378,7 +402,7 @@ def crea_app(cartella=None):
             fatto = cambia("Regola aggiunta", f"{zona}: {' '.join(parole)}", "add", zona, *parole)
         if fatto and not f["n"] and request.form.get("cima") and str(fatto.get("n", "1")).isdigit() and int(fatto["n"]) > 1:
             # in cima alla catena: nft usa la prima regola che corrisponde (blocchi proposti da BlueView)
-            if agisci("Regola spostata in cima", f"{zona}: da {fatto['n']} a 1", "move", zona, int(fatto["n"]), 1):
+            if agisci("Regola spostata in cima", f"{zona}: {fatto['n']} → 1", "move", zona, int(fatto["n"]), 1):
                 fatto["n"] = 1
         if fatto:
             return redirect(url_for("regole_inizio", _anchor=f"r-{zona}-{f['n'] or fatto.get('n', '')}"))
@@ -401,7 +425,7 @@ def crea_app(cartella=None):
         """Sposta la regola al posto di un'altra: il numero nuovo se ci è riuscito."""
         posto = request.form.get("posto", type=int)
         n = ancora(prendi, elenco) if posto else None
-        if n and cambia("Regola spostata", f"{dove}: da {n} a {posto}: {request.form['prima']}", *comando, n, posto,
+        if n and cambia("Regola spostata", f"{dove}: {n} → {posto}: {request.form['prima']}", *comando, n, posto,
                         fatto="Ordine cambiato. Non è ancora attivo: premi Applica."):
             return posto
         return n
@@ -414,7 +438,7 @@ def crea_app(cartella=None):
         n = sposta_numero(zona, lambda r: r["zones"][0]["rules"], ["list", zona], ["move", zona])
         return alla_tabella(f"r-{zona}-{n}" if n else None)
 
-    def ancora(prendi, elenco, cosa="le regole"):
+    def ancora(prendi, elenco, cambiate=N("Intanto le regole sono cambiate: non ho toccato niente. Controlla e riprova.")):
         """Il numero della regola mandata dal modulo, se è ancora quella: i numeri cambiano se intanto qualcuno ha toccato il file."""
         n, prima = request.form.get("n", type=int), request.form.get("prima", "")
         try:
@@ -423,7 +447,7 @@ def crea_app(cartella=None):
             flash(str(e), "male")
             return None
         if n is None or ora.get(n) != prima:
-            flash(f"Intanto {cosa} sono cambiate: non ho toccato niente. Controlla e riprova.", "male")
+            flash(cambiate, "male")
             return None
         return n
 
@@ -509,7 +533,7 @@ def crea_app(cartella=None):
         else:
             if rete not in d["conf"]["conf"].get("LANRANGE", "").split():
                 abort(404)
-            r = {"nome": f"Automatico per la LAN {rete}", "attiva": rete in automatiche, "pacchetti": automatiche.get(rete),
+            r = {"nome": T("Automatico per la LAN {rete}", rete=rete), "attiva": rete in automatiche, "pacchetti": automatiche.get(rete),
                  "log": True, "testo": "", "azione": "", "verso": "uscita"}
             semplice, cerca = False, f"{regole.AUTOMATICA}{rete} ifout "
         voci, troppe = righe_di_log(periodo, cerca, lambda v: not n or regole.corrisponde(r, v))
@@ -567,7 +591,7 @@ def crea_app(cartella=None):
             # Il filtro vede il pacchetto già tradotto: indirizzo e porta interni
             regola = con_parole(["add", f["apri"], f["proto"], f["porta_interna"] or f["porta"], "to", f["verso"]], f,
                                 ("from", "da"), ("comment", "nome"))
-            cambia("Regola aggiunta", f"{f['apri']}: {' '.join(regola[2:])}", *regola, fatto=f"Aperta anche in {f['apri']}.")
+            cambia("Regola aggiunta", f"{f['apri']}: {' '.join(regola[2:])}", *regola, fatto=T("Aperta anche in {zona}.", zona=f["apri"]))
         return dopo
 
     @app.post("/nat/uscita")
@@ -616,8 +640,8 @@ def crea_app(cartella=None):
                     regole_scritte = True
                 if regole_scritte:                     # senza regole per paese non cambia niente nel firewall
                     db.scrivi("UPDATE firewall SET da_applicare=1 WHERE id=?", attuale()["id"])
-                flash(("GeoIP acceso." if acceso else "GeoIP spento.") + (" Le regole per paese cambiano quando premi Applica." if regole_scritte else
-                      " Ora puoi scegliere i paesi nelle regole e nel NAT." if acceso else ""), "bene")
+                dopo = N("Le regole per paese cambiano quando premi Applica.") if regole_scritte else N("Ora puoi scegliere i paesi nelle regole e nel NAT.") if acceso else ""
+                _flash(f"{T('GeoIP acceso.' if acceso else 'GeoIP spento.')} {T(dopo)}".strip(), "bene")
         else:
             abort(404)
         return redirect(url_for("geo"))
@@ -637,7 +661,7 @@ def crea_app(cartella=None):
         d = leggi(dpi=["dpi"], conf=["conf"])
         # Le reti a cui valgono i blocchi: l'origine delle regole con un nome, senza quelle che rifiutano solo QUIC
         regole_dpi = [regole.leggi(r) for r in d["dpi"]["traffic"]["rules"]] if d["dpi"] else []
-        reti = list(dict.fromkeys(r["da"] or "tutte le reti IPv4" for r in regole_dpi if r["nome"] in d["dpi"]["names"]))
+        reti = list(dict.fromkeys(r["da"] or T("tutte le reti IPv4") for r in regole_dpi if r["nome"] in d["dpi"]["names"]))
         return render_template("dpi.html", pagina="dpi", d=d, reti=reti, modulo=session.pop("modulo", {}))
 
     def modulo_siti(cambio=None):
@@ -689,7 +713,8 @@ def crea_app(cartella=None):
                 except ErroreFirewall:
                     pass
         elif azione in ("accendi", "spegni", "togli"):
-            nome, comando = {"accendi": ("Regola siti e app accesa", "on"), "spegni": ("Regola siti e app spenta", "off"), "togli": ("Regola siti e app eliminata", "del")}[azione]
+            nome, comando = {"accendi": (N("Regola siti e app accesa"), "on"), "spegni": (N("Regola siti e app spenta"), "off"),
+                              "togli": (N("Regola siti e app eliminata"), "del")}[azione]
             if n := ancora(lambda r: r["rules"], ["sites"]):
                 cambia(nome, request.form["prima"], "sites", comando, n)
         else:
@@ -715,7 +740,7 @@ def crea_app(cartella=None):
         elif azione in ("blocca", "sblocca"):
             if agisci("Servizio bloccato" if azione == "blocca" else "Servizio sbloccato", nome,
                       "dpi", "block" if azione == "blocca" else "unblock", nome, attesa=ATTESA_LUNGA):
-                flash(f"{nome} {'bloccato' if azione == 'blocca' else 'sbloccato'}: vale da subito.", "bene")
+                flash("{nome} bloccato: vale da subito." if azione == "blocca" else "{nome} sbloccato: vale da subito.", "bene", nome=T(nome))
         else:
             abort(404)
         return redirect(url_for("dpi"))
@@ -768,7 +793,7 @@ def crea_app(cartella=None):
             serve = True
         if serve:
             db.scrivi("UPDATE firewall SET da_applicare=1 WHERE id=?", attuale()["id"])
-        flash(testo + (" Le zone controllate cambiano quando premi Applica." if serve else ""), "bene")
+        _flash(testo + (" " + T("Le zone controllate cambiano quando premi Applica.") if serve else ""), "bene")
 
     @app.post("/ips/<azione>")
     @serve_firewall
@@ -778,7 +803,7 @@ def crea_app(cartella=None):
             if modo not in regole.MODI_IPS:
                 abort(400)
             if agisci("Modo dell'IPS cambiato", regole.MODI_IPS[modo][0], "ips", modo, attesa=ATTESA_LUNGA):
-                ips_fatto(f"IPS: {regole.MODI_IPS[modo][0].lower()}.")
+                ips_fatto(f"IPS: {T(regole.MODI_IPS[modo][0]).lower()}.")
         elif azione == "firme":
             if agisci("Firme dell'IPS aggiornate", "", "ips", "update", attesa=ATTESA_LUNGA):
                 flash("Firme aggiornate.", "bene")
@@ -791,19 +816,19 @@ def crea_app(cartella=None):
             scelte = set(request.form.getlist("zona"))
             if not scelte <= ZONE_VALIDE - {"fw2fw"}:
                 abort(400)
-            fatte = [agisci("Zone dell'IPS cambiate", f"{' '.join(zone)}: {testo}", "ips", "zone", *zone, come)
-                     for zone, come, testo in ((sorted(scelte - prima), "on", "accese"), (sorted(prima - scelte), "off", "spente")) if zone]
+            fatte = [agisci("Zone dell'IPS cambiate", f"{' '.join(zone)}: {come}", "ips", "zone", *zone, come)
+                     for zone, come in ((sorted(scelte - prima), "on"), (sorted(prima - scelte), "off")) if zone]
             if not fatte:
                 flash("Niente da cambiare.", "bene")
             elif any(fatte):
-                ips_fatto("Zone salvate.")
+                ips_fatto(T("Zone salvate."))
         elif azione in ("ignora", "riattiva"):
             sid = request.form.get("sid", "")
             if not re.fullmatch(r"[1-9][0-9]{0,9}", sid):
                 abort(400)
             if agisci("Firma ignorata" if azione == "ignora" else "Firma riattivata", sid,
                       "ips", "ignore" if azione == "ignora" else "unignore", sid, attesa=ATTESA_LUNGA):
-                flash(f"Firma {sid} {'ignorata' if azione == 'ignora' else 'di nuovo in uso'}: vale da subito.", "bene")
+                flash("Firma {sid} ignorata: vale da subito." if azione == "ignora" else "Firma {sid} di nuovo in uso: vale da subito.", "bene", sid=sid)
         else:
             abort(404)
         return redirect(url_for("ips"))
@@ -833,7 +858,7 @@ def crea_app(cartella=None):
                 scritti.append(k)
         if scritti:
             db.scrivi("UPDATE firewall SET da_applicare=1 WHERE id=?", attuale()["id"])
-            flash(f"Cambiato: {', '.join(scritti)}. Premi Applica per attivare.", "bene")
+            flash("Cambiato: {cosa}. Premi Applica per attivare.", "bene", cosa=", ".join(scritti))
         elif "_flashes" not in session:
             flash("Niente da cambiare.", "bene")
         return redirect(url_for("rete"))
@@ -858,9 +883,109 @@ def crea_app(cartella=None):
     @app.post("/rotte/togli")
     @serve_firewall
     def rotta_togli():
-        if n := ancora(lambda r: [{"n": x["n"], "text": regole.testo_rotta(x)} for x in r["routes"]], ["route"], cosa="le rotte"):
+        if n := ancora(lambda r: [{"n": x["n"], "text": regole.testo_rotta(x)} for x in r["routes"]], ["route"], cambiate=N("Intanto le rotte sono cambiate: non ho toccato niente. Controlla e riprova.")):
             cambia("Rotta tolta", request.form["prima"], "route", "del", n, fatto="Rotta tolta dal file. Resta attiva finché non premi Applica.")
         return redirect(url_for("rotte"))
+
+    # ---------- SD-WAN ----------
+    # Per ogni tipo: il comando, dove sta l'elenco nella risposta, e i nomi delle operazioni
+    SDWAN = {"linea": (["sdwan"], "lines", N("Linea internet aggiunta"), N("Linea internet modificata"), N("Linea internet eliminata"), N("Linea internet spostata")),
+             "profilo": (["sdwan", "profile"], "profiles", N("Profilo SD-WAN aggiunto"), N("Profilo SD-WAN modificato"), N("Profilo SD-WAN eliminato"), None),
+             "regola": (["sdwan", "rule"], "rules", N("Regola SD-WAN aggiunta"), N("Regola SD-WAN modificata"), N("Regola SD-WAN eliminata"), N("Regola SD-WAN spostata"))}
+    LEGGI_SDWAN = {"sdwan": ["sdwan"], "profili": ["sdwan", "profile"], "traffico": ["sdwan", "rule"]}
+
+    @app.get("/sdwan")
+    @serve_firewall
+    def sdwan():
+        d = leggi(LEGGI_SDWAN, conf=["conf"])
+        elenchi = {nome: regole.elenco_sdwan(d[chi][dove]) if d[chi] else []
+                   for nome, chi, dove in (("linee", "sdwan", "lines"), ("profili", "profili", "profiles"), ("regole", "traffico", "rules"))}
+        return render_template("sdwan.html", pagina="sdwan", d=d, SCELTE=regole.SCELTE_SDWAN, **elenchi)
+
+    @app.post("/sdwan")
+    @serve_firewall
+    def sdwan_interruttore():
+        come = request.form.get("come")
+        if come not in ("failover", "off"):
+            abort(400)
+        cambia("SD-WAN acceso" if come == "failover" else "SD-WAN spento", "", "sdwan", come)
+        return redirect(url_for("sdwan"))
+
+    def modulo_sdwan(tipo, n=None):
+        if tipo not in SDWAN:
+            abort(404)
+        d, scritto = leggi({**LEGGI_SDWAN, **GEO}, conf=["conf"]), scritto_prima(str(n) if n else "")
+        chi = {"linea": "sdwan", "profilo": "profili", "regola": "traffico"}[tipo]
+        if not d[chi] or not d["sdwan"] or not d["conf"]:
+            return redirect(url_for("sdwan"))
+        r = None
+        if n:
+            r = next((x for x in regole.elenco_sdwan(d[chi][SDWAN[tipo][1]]) if x["n"] == n and "error" not in x), None)
+            if not r:
+                flash("Questa riga non c'è più, o si modifica solo nel file.", "male")
+                return redirect(url_for("sdwan"))
+        fuori = {"lo", *d["conf"]["conf"].get("WANIF", "").split()}
+        modulo = scritto or (regole.modulo_sdwan(r) if r else {})
+        interne = [i["name"] for i in d["conf"]["interfaces"] if i["name"] not in fuori]
+        if modulo.get("entra") and modulo["entra"] not in (*interne, "lan", "dmz", "vpns"):
+            interne.append(modulo["entra"])                 # un'interfaccia che ora non c'è, come wg0
+        return render_template("sdwan_modulo.html", pagina="sdwan", d=d, tipo=tipo, modulo=modulo, interne=interne, SCELTE=regole.SCELTE_SDWAN,
+                               cambio={"n": n, "testo": scritto.get("prima") or r["testo"]} if r else None,
+                               linee=[x["name"] for x in d["sdwan"]["lines"] if "error" not in x],
+                               profili=[x["name"] for x in d["profili"]["profiles"] if "error" not in x] if d["profili"] else [])
+
+    @app.get("/sdwan/<tipo>/nuova")
+    @serve_firewall
+    def sdwan_nuova(tipo):
+        return modulo_sdwan(tipo)
+
+    @app.get("/sdwan/<tipo>/<int:n>")
+    @serve_firewall
+    def sdwan_modifica(tipo, n):
+        return modulo_sdwan(tipo, n)
+
+    def ancora_sdwan(tipo):
+        """La riga del modulo, se è ancora quella: il nome per linee e profili, il numero per le regole."""
+        comando, dove = SDWAN[tipo][:2]
+        n = ancora(lambda r: [{"n": x["n"], "text": regole.testo_sdwan(x)} for x in r[dove]], comando,
+                   cambiate=N("Intanto l'elenco è cambiato: non ho toccato niente. Controlla e riprova."))
+        return n and (n if tipo == "regola" else request.form["prima"].split()[0])
+
+    @app.post("/sdwan/<tipo>")
+    @serve_firewall
+    def sdwan_salva(tipo):
+        if tipo not in SDWAN:
+            abort(404)
+        f = campi("nome", "nota", "interfaccia", "gateway", "prova", "come", "latenza", "jitter", "persi", "usa", "solo", "entra", "da", "a",
+                  "proto", "porte", "dscp", "n", "prima")
+        f["linee"] = list(zip(request.form.getlist("linea"), [p.strip() for p in request.form.getlist("peso")]))
+        comando, _dove, aggiunta, modificata = SDWAN[tipo][:4]
+        chi = None
+        if f["n"] and not (chi := ancora_sdwan(tipo)):
+            return redirect(url_for("sdwan"))
+        if tipo != "regola" or con_paesi(f, "a"):
+            if chi and tipo != "regola":
+                f["nome"] = chi                             # il nome non si cambia: lo usano profili e regole
+            parole = regole.comando_sdwan(tipo, f)
+            if cambia(modificata if chi else aggiunta, " ".join(parole), *comando, *(["edit", *([chi] if tipo == "regola" else [])] if chi else ["add"]), *parole):
+                return redirect(url_for("sdwan"))
+        session["modulo"] = f
+        return redirect(url_for("sdwan_modifica", tipo=tipo, n=int(f["n"])) if chi else url_for("sdwan_nuova", tipo=tipo))
+
+    @app.post("/sdwan/<tipo>/<azione>")
+    @serve_firewall
+    def sdwan_azione(tipo, azione):
+        if tipo not in SDWAN or azione not in ("togli", "sposta") or (azione == "sposta" and tipo == "profilo"):
+            abort(404)
+        comando, tolta, spostata = SDWAN[tipo][0], *SDWAN[tipo][4:]
+        posto = request.form.get("posto", type=int)
+        if (azione == "togli" or posto) and (chi := ancora_sdwan(tipo)):
+            if azione == "togli":
+                cambia(tolta, request.form["prima"], *comando, "del", chi)
+            else:
+                cambia(spostata, f"{request.form['n']} → {posto}: {request.form['prima']}", *comando, "move", chi, posto,
+                       fatto="Ordine cambiato. Non è ancora attivo: premi Applica.")
+        return redirect(url_for("sdwan"))
 
     # ---------- file ----------
     @app.get("/file")
@@ -981,15 +1106,15 @@ def crea_app(cartella=None):
         testo = " ".join(request.form.get("testo", "").split()).lstrip("- ")[:200]
         r = agisci("Versione salvata", testo, "version", "save", *([testo] if testo else []))
         if r:
-            flash(f"{r['message']} salvata.", "bene")
+            flash("Versione {n} salvata.", "bene", n=re.sub(r"\D", "", r["message"]))
         return redirect(url_for("versioni"))
 
     @app.post("/versioni/<int:n>/ripristina")
     @serve_firewall
     def versione_ripristina(n):
-        cambia("Versione ripristinata", f"versione {n}", "version", "restore", n, attesa=ATTESA_LUNGA,
-               fatto=f"Rimessi i file della versione {n}; quelli di prima restano tra le versioni. "
-                     "Le regole non sono ancora attive: premi Applica.")
+        cambia("Versione ripristinata", n, "version", "restore", n, attesa=ATTESA_LUNGA,
+               fatto=T("Rimessi i file della versione {n}; quelli di prima restano tra le versioni. "
+                       "Le regole non sono ancora attive: premi Applica.", n=n))
         return redirect(url_for("versioni"))
 
     @app.post("/ferma/<come>")
@@ -1009,11 +1134,11 @@ def crea_app(cartella=None):
         fw = attuale()
         # Prima del comando: se le regole chiudono fuori anche noi, la pagina sa quando il firewall torna
         db.scrivi("UPDATE firewall SET prova_fino=? WHERE id=?", int(time.time()) + SECONDI_PROVA + 5, fw["id"])
-        r = agisci("Regole applicate", f"in prova per {SECONDI_PROVA} secondi", "apply", SECONDI_PROVA)
+        r = agisci("Regole applicate", f"{SECONDI_PROVA} s", "apply", SECONDI_PROVA)
         if r is None:
             db.scrivi("UPDATE firewall SET prova_fino=0 WHERE id=?", fw["id"])
         elif r["skipped"]:
-            flash("Regole sbagliate, saltate: " + " · ".join(r["skipped"]), "male")
+            flash("Regole sbagliate, saltate: {quali}", "male", quali=" · ".join(r["skipped"]))
         return indietro()
 
     @app.post("/conferma")
@@ -1063,7 +1188,7 @@ def crea_app(cartella=None):
             firewall.dimentica_impronta(cartella, host, porta)
             session["firewall"] = db.scrivi("INSERT INTO firewall (nome, host, porta) VALUES (?,?,?)", nome, host, porta)
             db.registra(g.utente["nome"], nome, "Firewall collegato", f"{host}:{porta}")
-            flash(f"{nome} aggiunto. Metti la riga della chiave sul firewall, poi apri il Centro di controllo.", "bene")
+            flash("{nome} aggiunto. Metti la riga della chiave sul firewall, poi apri il Centro di controllo.", "bene", nome=nome)
         return redirect(url_for("firewall_collegati"))
 
     @app.post("/firewall/<int:numero>/<azione>")
@@ -1074,7 +1199,7 @@ def crea_app(cartella=None):
             return redirect(url_for("panoramica"))
         if azione == "togli":
             db.scrivi("DELETE FROM firewall WHERE id=?", numero)
-            db.registra(g.utente["nome"], fw["nome"], "Firewall scollegato", "le sue regole non cambiano")
+            db.registra(g.utente["nome"], fw["nome"], "Firewall scollegato", N("le sue regole non cambiano"))
             return redirect(url_for("firewall_collegati"))
         abort(404)
 
@@ -1123,7 +1248,7 @@ def crea_app(cartella=None):
                 db.scrivi("UPDATE firewall SET blueview=?, blueview_id=?, blueview_chiave=? WHERE id=?",
                           dove, bid if dove else "", chiave if dove else "", fw["id"])
                 db.registra(g.utente["nome"], fw["nome"], "Indirizzo di BlueView",
-                            (dove + (f" (accesso senza password come {bid})" if bid else "")) if dove else "tolto")
+                            (dove + (f" (id {bid})" if bid else "")) if dove else N("tolto"))
             return redirect(url_for("blueview"))
         altrove, sorgente, origine = False, fw["blueview"], ""
         if fw["blueview"]:
@@ -1132,7 +1257,7 @@ def crea_app(cartella=None):
                 # accesso senza password: biglietto firmato, nuovo a ogni apertura della pagina
                 origine = mia_origine()
                 sorgente = g.cornice + "/embed?t=" + biglietto_blueview(fw["blueview_chiave"], fw["blueview_id"], g.utente["nome"],
-                                                                        origine=origine)
+                                                                        lingua=lingua.scelta(), origine=origine)
             else:
                 # Il browser dà a BlueView il suo cookie solo se ha lo stesso nome e lo stesso protocollo di Firewebbo
                 qui, sua = urlsplit(request.host_url), urlsplit(g.cornice)
@@ -1162,22 +1287,22 @@ def crea_app(cartella=None):
     @app.errorhandler(404)
     @app.errorhandler(413)
     def errore(e):
-        testo = {400: "La pagina era aperta da troppo tempo. Torna indietro, ricaricala e riprova.",
-                 404: "Questa pagina non esiste.",
-                 413: "Quello che hai mandato è troppo grande."}[e.code]
-        return render_template("errore.html", testo=testo, pagina=""), e.code
+        testo = {400: N("La pagina era aperta da troppo tempo. Torna indietro, ricaricala e riprova."),
+                 404: N("Questa pagina non esiste."),
+                 413: N("Quello che hai mandato è troppo grande.")}[e.code]
+        return render_template("errore.html", testo=T(testo), pagina=""), e.code
 
     # ---------- comandi da terminale ----------
     @app.cli.command("utente")
     def utente():
         """Crea un utente, o ne cambia la password."""
         import click
-        nome = click.prompt("Nome").strip()
-        password = click.prompt("Password (almeno 10 caratteri)", hide_input=True, confirmation_prompt=True)
+        nome = click.prompt(T("Nome")).strip()
+        password = click.prompt(T("Password (almeno 10 caratteri)"), hide_input=True, confirmation_prompt=True)
         if not nome or len(password) < 10:
-            raise click.ClickException("Serve un nome, e una password di almeno 10 caratteri.")
+            raise click.ClickException(T("Serve un nome, e una password di almeno 10 caratteri."))
         db.scrivi("INSERT INTO utenti (nome, password) VALUES (?,?) "
                   "ON CONFLICT(nome) DO UPDATE SET password=excluded.password", nome, generate_password_hash(password))
-        click.echo(f"Utente {nome} pronto.")
+        click.echo(T("Utente {nome} pronto.", nome=nome))
 
     return app
