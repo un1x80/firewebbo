@@ -8,6 +8,16 @@ ZONE = ("lan", "wan", "dmz", "vpns", "fw")
 NOMI = {"lan": "LAN", "wan": "WAN", "dmz": "DMZ", "vpns": "VPN", "fw": "Firewall"}
 AZIONI = {"accept": "Accetta", "drop": "Scarta", "reject": "Rifiuta"}
 OVUNQUE = {"0.0.0.0/0", "::/0"}
+# Paesi: "geo saddr != IT,FR" nei file; caricata diventa "ip saddr != @geo4_FR_IT" e la stessa cosa per ip6
+GEO_FILE = re.compile(r"\bgeo (saddr|daddr) (!= ?)?([A-Za-z]{2}(?:,[A-Za-z]{2})*)(?=\s|$)")
+GEO_CARICATA = re.compile(r"\bip6? (saddr|daddr) (!= )?@geo[46]_([A-Z]{2}(?:_[A-Z]{2})*)(?=\s|$)")
+
+
+def uguaglia_paesi(testo):
+    """Le due forme diventano la stessa, con i paesi in ordine."""
+    def scrivi(m):
+        return f"geo {m[1]} {'!= ' if m[2] else ''}{','.join(sorted(set(re.split('[,_]', m[3].upper()))))}"
+    return GEO_CARICATA.sub(scrivi, GEO_FILE.sub(scrivi, testo))
 
 
 def separa(zona):
@@ -16,8 +26,8 @@ def separa(zona):
 
 
 def leggi(regola):
-    testo = regola["text"]
-    r = {"n": regola["n"], "testo": testo, "tipo": regola["type"], "catena": regola.get("chain", ""), "da": "", "a": "", "proto": "", "porta": "",
+    testo = uguaglia_paesi(regola["text"])
+    r = {"n": regola["n"], "testo": regola["text"], "tipo": regola["type"], "catena": regola.get("chain", ""), "da": "", "a": "", "proto": "", "porta": "",
          "sorgente": "", "azione": "", "nome": "", "log": False, "altro": "", "scritto_da": "", "scritto_a": "", "prefisso": ""}
     if regola["type"] != "rule":
         r["altro"] = testo
@@ -39,9 +49,11 @@ def leggi(regola):
         # Il vecchio Add Rule metteva il nome solo nel log: "lan2wan: nome"
         r["nome"] = r["nome"] or re.sub(r"^\w+ ?: ?", "", m[1]).strip()
     for campo, chiave in (("saddr", "da"), ("daddr", "a")):
-        if m := prendi(rf"\bip6? {campo} (\{{[^}}]*\}}|\S+)"):
+        if m := prendi(rf"\bip6? {campo} ((?:!= ?)?(?:\{{[^}}]*\}}|\S+))"):
             r[chiave] = "" if m[1] in OVUNQUE else m[1]
             r["scritto_" + chiave] = m[1]
+        elif m := prendi(rf"\bgeo {campo} (!= )?(\S+)"):
+            r[chiave] = r["scritto_" + chiave] = f"geo:{'!' if m[1] else ''}{m[2]}"
     for campo, chiave in (("sport", "sorgente"), ("dport", "porta")):
         if m := prendi(rf"\b(tcp|udp) {campo} (\{{[^}}]*\}}|\S+)"):
             r["proto"] = m[1].upper()
@@ -52,7 +64,14 @@ def leggi(regola):
     return r
 
 
-INDIRIZZO = re.compile(r"[0-9a-fA-F.:]+(/\d+)?")
+def paesi(valore):
+    """geo:!IT,FR -> (True, ["IT", "FR"]): tutti tranne quelli"""
+    elenco = valore.removeprefix("geo:")
+    return elenco.startswith("!"), [c for c in elenco.lstrip("!").split(",") if c]
+
+
+PAESI = re.compile(r"geo:!?[A-Z]{2}(,[A-Z]{2}){0,19}")
+INDIRIZZO = re.compile(r"[0-9a-fA-F.:]+(/\d+)?|" + PAESI.pattern)
 PORTA = re.compile(r"\d+(-\d+)?")
 NOME = re.compile(r"[a-zA-Z0-9 _.,:/-]{0,60}")
 
@@ -83,7 +102,7 @@ def modulo_nat(r):
         f.update(verso=verso, porta_interna=interna, apri="no")
     else:
         nuovo = "" if r["masquerade"] else r["diventa"]
-        buono = f["da"] and r["diventa"] and _campi_buoni((f["da"], nuovo), (r["porta"],), r["nome"])
+        buono = f["da"] and not f["da"].startswith("geo:") and r["diventa"] and _campi_buoni((f["da"], nuovo), (r["porta"],), r["nome"])
         f.update(nuovo=nuovo, uscita=True)
     return f if buono else None
 
@@ -187,7 +206,8 @@ def zone_scelte(conf, modulo):
 
 # ---------- file e log ----------
 FILE = {"conf": ("firewallo.conf", "Interfacce, reti, DNS"), "nat": ("firewallo.nat", "NAT"),
-        "mangle": ("firewallo.mangle", "Marcature e MSS"), "route": ("firewallo.route", "Rotte, eseguito a ogni avvio delle regole"),
+        "mangle": ("firewallo.mangle", "Marcature e MSS"), "routes": ("route/static", "Rotte statiche, una per riga"),
+        "route": ("firewallo.route", "Script tuo, eseguito a ogni avvio delle regole"),
         "dpi": ("filter/dpi", "Traffico mandato a Suricata"), "interfaces": ("network/interfaces", "Rete della macchina"),
         "sysctl": ("sysctl.d/firewallo.conf", "Impostazioni del kernel")}
 PERIODI = {"1m": "Ultimo minuto", "1h": "Ultima ora", "1d": "Ultimo giorno", "1w": "Ultima settimana"}
@@ -250,6 +270,14 @@ MODI_IPS = {"off": ("Spento", "Nessun controllo."),
 def ips_da_caricare(ips):
     """Le zone scelte sono diverse da quelle che il firewall acceso controlla?"""
     return set(ips["zones"] if ips["mode"] != "off" else []) != set(ips["loaded"])
+
+
+# ---------- rotte statiche ----------
+def testo_rotta(r):
+    """La rotta scritta a parole, per vedere se è ancora la stessa."""
+    if "error" in r:
+        return r["text"]
+    return f"{r['to']} via {r['via'] or '-'} dev {r['dev'] or '-'} metric {r['metric']} {r['comment']}".strip()
 
 
 # ---------- blocchi proposti da BlueView ----------
@@ -391,7 +419,8 @@ def caricate(testo, tabella="filter"):
             conta = re.search(r"\bcounter packets (\d+) bytes \d+", riga)
             scritta = re.sub(r"\bcounter packets \d+ bytes \d+", "counter", riga).strip()
             scritta = re.sub(r"\breject with icmpx?(?: type)? port-unreachable", "reject", scritta)
-            catena.append({**leggi({"n": 0, "type": "rule", "text": scritta}), "pacchetti": int(conta[1]) if conta else None})
+            catena.append({**leggi({"n": 0, "type": "rule", "text": scritta}), "pacchetti": int(conta[1]) if conta else None,
+                           "geo": m[1] if (m := re.search(r"@geo([46])_", riga)) else ""})
     return catene
 
 
@@ -416,6 +445,11 @@ def abbina(elenco, libere):
         if trovata:
             libere[r["catena"]].remove(trovata)
             r["attiva"], r["pacchetti"] = True, trovata["pacchetti"]
+            # Una regola per paese ne carica due, IPv4 e IPv6: il traffico è la somma
+            altra = trovata["geo"] and next((c for c in libere[r["catena"]] if c["geo"] not in ("", trovata["geo"]) and firma(c) == cerco), None)
+            if altra:
+                libere[r["catena"]].remove(altra)
+                r["pacchetti"] = (r["pacchetti"] or 0) + (altra["pacchetti"] or 0)
         else:
             mancano.append(r)
     for r in mancano:

@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo, icona, matita, zona as nome_zona with context %}
+{% block titolo %}GeoIP{% endblock %}
+{% block contenuto %}
+{% if d.geo %}{% set i = d.geo %}
+<div class="griglia">
+<section class="pannello largo8"><header><h2>Regole per paese</h2>{% if i.enabled %}<span class="stato bene">{{ icona('si') }}Acceso</span>{% else %}<span class="stato">{{ icona('no') }}Spento</span>{% endif %}</header><div class="dentro">
+  {% if i.enabled %}<p>Il paese si sceglie mentre crei una <a href="{{ url_for('regola_nuova', da='wan', a='fw') }}">regola</a> o <a href="{{ url_for('nat_nuova', tipo='porta') }}">pubblichi una porta</a>, dalla parte di internet.</p>
+  <details class="tendina sinistra"><summary class="bottone secondario">Spegni</summary><div><form class="chiedi" method="post" action="{{ url_for('geo_azione', azione='spegni') }}">{{ csrf_campo() }}<span>Le regole per paese restano scritte ma dopo Applica non valgono più: le porte aperte solo a un paese si chiudono, e <b>i paesi bloccati non sono più bloccati</b>.</span><button class="pericolo">Spegni il GeoIP</button></form></div></details>
+  {% else %}<p>Acceso, nelle regole e nel NAT puoi scegliere da quali paesi accettare o bloccare il traffico.</p>
+  {% if i.rules %}<p class="avviso medio">{{ i.rules|length }} {{ 'regola per paese è scritta' if i.rules|length == 1 else 'regole per paese sono scritte' }} ma da spento non {{ 'vale' if i.rules|length == 1 else 'valgono' }}: i paesi bloccati passano, le porte aperte solo a un paese sono chiuse.</p>{% endif %}
+  <form method="post" action="{{ url_for('geo_azione', azione='accendi') }}">{{ csrf_campo() }}<button data-attesa="Scarico gli elenchi…">Accendi</button></form>
+  <p class="nota">La prima volta il firewall scarica gli elenchi degli indirizzi: gli serve internet.</p>{% endif %}</div></section>
+<section class="pannello largo4"><header><h2>Elenchi degli indirizzi</h2></header>
+  <table class="fitta"><tbody><tr><td>Del mese</td><td class="fine-riga">{{ i.updated[5:] ~ '/' ~ i.updated[:4] if i.updated else 'Mai scaricati' }}</td></tr></tbody></table>
+  <form class="dentro" method="post" action="{{ url_for('geo_azione', azione='aggiorna') }}">{{ csrf_campo() }}{% if i.updated %}<div><button class="secondario" data-attesa="Scarico…">Aggiorna</button></div>{% endif %}
+    <p class="nota">Si aggiornano da soli una volta al mese. <a href="https://db-ip.com" target="_blank" rel="noopener noreferrer">IP Geolocation by DB-IP</a></p></form></section>
+<section class="pannello largo12"><header><h2>Dove si usano</h2></header>{% if i.rules %}<table class="fitta"><tbody>
+  {% for r in i.rules %}<tr><td class="intero">{% if r.zone == 'nat' %}<b>NAT</b>{% else %}{% set da, a = separa(r.zone) %}{{ nome_zona(da) }} <span class="nota">verso</span> {{ nome_zona(a) }}{% endif %}</td><td class="mono taglia">{{ r.text }}</td>
+    <td class="fine-riga">{{ matita(url_for('nat_modifica', n=r.n) if r.zone == 'nat' else url_for('regola_modifica', zona=r.zone, n=r.n)) }}</td></tr>{% endfor %}</tbody></table>
+  {% else %}<p class="vuoto">Nessuna regola usa i paesi.</p>{% endif %}</section>
+</div>
+{% elif d.stato %}<section class="pannello"><p class="vuoto">Questo Firewallo non ha ancora le regole per paese: aggiornalo a una versione con il comando <code>firewallo-ctl geo</code>.</p></section>
+{% else %}<section class="pannello"><p class="vuoto">Torna visibile quando il firewall risponde.</p></section>{% endif %}
+{% endblock %}

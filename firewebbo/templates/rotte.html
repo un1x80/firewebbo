@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo, campo, icona, togli, matita with context %}
+{% block titolo %}Rotte statiche{% endblock %}
+{% block contenuto %}
+{% if d.rotte and d.conf %}
+<section class="pannello">{% if elenco %}<div class="scorri"><table><thead><tr><th class="numero">N.</th><th>Nome</th><th>Rete di destinazione</th><th>Gateway</th><th>Interfaccia</th><th>Metrica</th><th>Stato</th><th></th></tr></thead><tbody>
+  {% for r in elenco %}<tr><td class="numero">{{ r.n }}</td>{% if r.error %}<td>Riga sbagliata</td><td colspan="4" class="mono taglia">{{ r.text }}<span class="indirizzo">{{ r.error }}</span></td><td><span class="stato male">{{ icona('no') }}Saltata</span></td>
+    {% else %}<td class="taglia"><b>{{ r.comment or 'Senza nome' }}</b></td><td class="mono">{{ 'Tutto il resto (default)' if r.to == 'default' else r.to }}</td><td class="mono">{{ r.via or '—' }}</td><td class="mono">{{ r.dev or 'Quella del gateway' }}</td><td>{{ r.metric }}</td>
+    <td>{% if r.active %}<span class="stato bene">{{ icona('si') }}Attiva</span>{% elif r.loaded %}<span class="stato male" title="L'interfaccia è spenta, il gateway non è in una rete del firewall, o il sistema ha già una rotta uguale">{{ icona('no') }}Non funziona</span>{% else %}<span class="stato medio">Da applicare</span>{% endif %}</td>{% endif %}
+    <td class="fine-riga">{{ matita(url_for('file', nome='routes'), 'Modifica nel file') }}{{ togli(url_for('rotta_togli'), {'n': r.n, 'prima': r.scritta}, 'Eliminare la rotta per ' ~ (r.to or r.text) ~ '?') }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="vuoto">Nessuna rotta statica: il firewall usa solo quelle del sistema.</p>{% endif %}</section>
+<form class="in-mezzo" method="post" action="{{ url_for('rotta_aggiungi') }}">{{ csrf_campo() }}<section class="pannello"><header><h2>Aggiungi una rotta</h2></header><div class="dentro"><div class="fila">
+  {{ campo('Nome', 'nome', modulo.nome, 'sede 2', 'maxlength=60') }}{{ campo('Rete di destinazione', 'rete', modulo.rete, '10.20.0.0/16 o default', 'required') }}{{ campo('Gateway', 'gateway', modulo.gateway, '192.168.1.254') }}
+  <label>Interfaccia<select name="interfaccia"><option value="">Quella del gateway</option>{% for i in d.conf.interfaces if i.name != 'lo' %}<option{% if i.name == modulo.interfaccia %} selected{% endif %}>{{ i.name }}</option>{% endfor %}</select></label>{{ campo('Metrica', 'metrica', modulo.metrica, 'Automatica', 'inputmode=numeric') }}</div>
+  <p class="nota">Serve il gateway o l'interfaccia. <b>default</b> vuol dire tutto il traffico che non ha una rotta sua. Tra due rotte per la stessa rete vince la metrica più bassa.</p>
+  <div><button>Aggiungi</button> <span class="nota">Diventa attiva con Applica. Se resti fuori non confermare: dopo 60 secondi tornano le rotte di prima.</span></div></div></section></form>
+<section class="pannello"><header><h2>Tutte le rotte in uso</h2><span class="nota">Anche quelle del sistema, della VPN e del DHCP: qui si vedono soltanto</span></header><pre>{{ d.rotte.system|join('\n') }}</pre></section>
+{% elif d.stato %}<section class="pannello"><p class="vuoto">Questo Firewallo non ha ancora le rotte statiche: aggiornalo a una versione con il comando <code>firewallo-ctl route</code>.</p></section>
+{% else %}<section class="pannello"><p class="vuoto">Torna visibile quando il firewall risponde.</p></section>{% endif %}
+{% endblock %}

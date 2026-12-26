@@ -16,11 +16,11 @@ printf '\n$NFT "add rule inet filter vpns2lan ip saddr 10.8.0.0/24 tcp dport 338
 cat > "$D/bin/systemd-run" <<A
 #!/bin/bash
 for a in "\$@"; do case "\$a" in --on-active=*) s=\${a#*=} ;; --on-boot=*) s=\$(( \${a#*=} - \$(cut -d. -f1 /proc/uptime) )) ;; esac; done
-setsid bash -c 'sleep '\$s'; exec "\$@"' _ "\${@: -2}" > /dev/null 2>&1 & echo \$! > "$D/timer.pid"
+setsid bash -c 'sleep '\$s' && exec "\$@"' _ "\${@: -2}" > /dev/null 2>&1 & echo \$! > "$D/timer.pid"
 A
 cat > "$D/bin/systemctl" <<A
 #!/bin/bash
-[ "\$1" != stop ] || [ ! -e "$D/timer.pid" ] || pkill -P "\$(cat "$D/timer.pid")" sleep
+[ "\$*" != "stop firewallo-rollback.timer" ] || [ ! -e "$D/timer.pid" ] || pkill -P "\$(cat "$D/timer.pid")" sleep
 exit 0
 A
 printf 'auto lo\niface lo inet loopback\n\nauto ens18\niface ens18 inet static\n\taddress 10.0.0.1/24\n' > "$D/sys/network/interfaces"
@@ -32,6 +32,12 @@ echo "\$t fw kernel: ACCEPTED tcp 443 lan2wan : IN=ens18 OUT=ens19 SRC=10.0.0.\$
 echo "\$t fw kernel: lan2wan : tv IN=ens18 OUT=ens19 SRC=10.0.0.66 DST=142.250.180.\$i LEN=60 PROTO=UDP SPT=6\${i}00 DPT=443"
 echo "\$t fw kernel: NAT POSTROUTING 10.0.0.0/24 ifout ens19: IN= OUT=ens19 SRC=10.0.0.\$i DST=93.184.216.34 LEN=60 PROTO=TCP SPT=5\${i}00 DPT=443"
 echo "\$t fw kernel: INPUT_DROP : IN=ens19 OUT= SRC=203.0.113.\$i DST=198.51.100.2 LEN=40 PROTO=TCP SPT=4\${i}00 DPT=23"; done
+A
+cat > "$D/bin/curl" <<A
+#!/bin/bash
+#Elenchi dei paesi finti (GEO_MIN nel finto ssh)
+while [ \$# -gt 0 ]; do [ "\$1" != -o ] || o=\$2; shift; done
+printf '%s\n' 203.0.113.0,203.0.113.127,IT 203.0.113.128,203.0.113.255,RU 192.0.2.0,192.0.2.255,FR 2001:db8:1::,2001:db8:1::ff,IT 2001:db8:2::,2001:db8:2::ff,RU | gzip -c > "\$o"
 A
 cat > "$D/bin/suricata-update" <<A
 #!/bin/bash
@@ -47,8 +53,9 @@ cat > "$D/bin/ssh" <<A
 #!/bin/bash
 [ ! -e "$D/spento" ] || { echo "ssh: connect to host demo port 22: Connection timed out" >&2; exit 255; }
 export SSH_ORIGINAL_COMMAND="\${@: -1}"
-riga=\$(cd "$QUI/.." && .venv/bin/python -c 'import re,sys; from firewebbo.firewall import riga_autorizzazione as r; print(re.search(r"command=\"((?:[^\"\\\\]|\\\\.)*)\"", r(sys.argv[1]))[1].replace("\\\\\"", "\""))' "\$FIREWEBBO_DATI")
-exec nsenter -t \$(cat "$D/rete.pid") -U -n --preserve-credentials env FIREWALLO_ETC="$D/sys" PATH="$D/bin:\$PATH:/usr/sbin" unshare -m bash -c "mount -t sysfs sys /sys; \${riga/\/usr\/sbin/$D\/usr\/sbin}"
+[ -s "$D/riga" ] || { (cd "$QUI/.." && .venv/bin/python -c 'import re,sys; from firewebbo.firewall import riga_autorizzazione as r; print(re.search(r"command=\"((?:[^\"\\\\]|\\\\.)*)\"", r(sys.argv[1]))[1].replace("\\\\\"", "\""))' "\$FIREWEBBO_DATI") > "$D/riga.\$\$" && mv "$D/riga.\$\$" "$D/riga"; }
+riga=\$(cat "$D/riga")
+exec nsenter -t \$(cat "$D/rete.pid") -U -n --preserve-credentials env GEO_MIN=5 FIREWALLO_ETC="$D/sys" PATH="$D/bin:\$PATH:/usr/sbin" unshare -m bash -c "mount -t sysfs sys /sys; \${riga/\/usr\/sbin/$D\/usr\/sbin}"
 A
 chmod +x "$D"/bin/*
 unshare -rn sleep infinity & echo $! > "$D/rete.pid"; sleep 0.3

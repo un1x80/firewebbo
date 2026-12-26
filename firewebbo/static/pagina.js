@@ -140,3 +140,77 @@ if (bottoneLog) {
   bottoneLog.parentElement.hidden = false;
   dice();
 }
+
+// Paesi: i nomi al posto delle sigle, che così si trovano anche con la ricerca della tabella
+const nomi = new Intl.DisplayNames(["it"], { type: "region" });
+const nomePaese = (sigla) => { try { return nomi.of(sigla); } catch { return sigla; } };
+document.querySelectorAll("[data-paesi]").forEach((s) => {
+  s.title = s.textContent;
+  s.textContent = s.dataset.paesi.split(",").map(nomePaese).join(", ");
+  const riga = s.closest("tr[data-cerca]");
+  if (riga) riga.dataset.cerca += " " + s.textContent;
+});
+// Nel modulo di una regola il paese si sceglie solo dalla parte di internet, e al posto dell'indirizzo.
+// Le sigle restano nel campo che si manda; qui sopra si cerca per nome e si toglie con un clic.
+const elencoPaesi = document.querySelector("#paesi");
+document.querySelectorAll(".da-dove").forEach((q) => {
+  const guarda = q.closest("form").elements[q.dataset.guarda];
+  const modo = q.querySelector("select");
+  const quali = q.querySelector(".quali");
+  const indirizzo = q.querySelector("label:not(.modo):not(.quali)");
+  const nota = document.querySelector("#nota-paesi");
+  const mostra = () => {
+    const scelto = modo && modo.value !== "";
+    const internet = q.dataset.wan.split(" ").includes(guarda.value);
+    q.querySelectorAll(".modo").forEach((x) => { x.hidden = !internet && !scelto; });
+    if (quali) quali.hidden = !scelto;
+    indirizzo.hidden = scelto;
+    if (nota) nota.hidden = ![...document.querySelectorAll(".da-dove select")].some((s) => s.value);
+  };
+  guarda.addEventListener("change", mostra);
+  if (modo) modo.addEventListener("change", mostra);
+  if (quali && elencoPaesi) {
+    const vero = quali.querySelector("input");
+    const cerca = Object.assign(document.createElement("input"), { placeholder: "Scrivi il nome, per esempio Italia", autocomplete: "off" });
+    const scelti = Object.assign(document.createElement("div"), { className: "scelti" });
+    const opzioni = [...elencoPaesi.options].map((o) => ({ nome: o.value, sigla: o.dataset.codice }));
+    let sigle = vero.value.split(/[\s,]+/).filter(Boolean);
+    const scrivi = () => {
+      vero.value = sigle.join(",");
+      scelti.replaceChildren(...sigle.map((s) => {
+        const b = Object.assign(document.createElement("button"), { type: "button", title: "Togli", textContent: `${(opzioni.find((o) => o.sigla === s) || { nome: s }).nome} ×` });
+        b.addEventListener("click", () => { sigle = sigle.filter((x) => x !== s); scrivi(); });
+        return b;
+      }));
+    };
+    // Il nome intero, la sigla, o un pezzo di nome se è di un paese solo
+    const prendi = () => {
+      const t = cerca.value.trim().toLowerCase();
+      if (!t) return cerca.setCustomValidity("");
+      const pezzi = opzioni.filter((o) => o.nome.toLowerCase().includes(t));
+      const o = opzioni.find((x) => x.nome.toLowerCase() === t || x.sigla.toLowerCase() === t) || (pezzi.length === 1 && pezzi[0]);
+      cerca.setCustomValidity(o ? "" : "Scegli un paese dall'elenco");
+      if (!o) return cerca.reportValidity();
+      if (!sigle.includes(o.sigla)) sigle.push(o.sigla);
+      cerca.value = "";
+      scrivi();
+    };
+    vero.type = "hidden";
+    cerca.setAttribute("list", "paesi");
+    quali.append(cerca);
+    quali.after(scelti);
+    cerca.addEventListener("change", prendi);
+    cerca.addEventListener("input", (e) => {
+      cerca.setCustomValidity("");
+      if (!e.inputType || e.inputType === "insertReplacementText") prendi();   // scelto dall'elenco
+    });
+    cerca.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); prendi(); } });
+    // Cambiando idea sul paese quello che si stava scrivendo non deve fermare il modulo
+    modo.addEventListener("change", () => { if (!modo.value) { cerca.value = ""; cerca.setCustomValidity(""); } scelti.hidden = !modo.value; });
+    scelti.hidden = !modo.value;
+    scrivi();
+  }
+  mostra();
+  // Ricaricando la pagina il browser rimette quello che si era scelto senza dirlo: si riguarda quando ha finito
+  addEventListener("pageshow", () => (modo || guarda).dispatchEvent(new Event("change")));
+});

@@ -75,6 +75,7 @@ def crea_app(cartella=None):
     app.teardown_appcontext(db.chiudi)
     app.jinja_env.filters["quando"] = lambda t: time.strftime("%d/%m/%Y %H:%M", time.localtime(t))
     app.jinja_env.filters["migliaia"] = lambda n: f"{n:,}".replace(",", ".")
+    app.jinja_env.filters["paesi"] = regole.paesi
     app.jinja_env.globals.update(ZONE=regole.ZONE, NOMI=regole.NOMI, AZIONI=regole.AZIONI, separa=regole.separa)
 
     # ---------- accesso ----------
@@ -164,8 +165,10 @@ def crea_app(cartella=None):
             return vista(*a, **k)
         return dentro
 
-    def leggi(**comandi):
-        """Stato e altre letture insieme, in parallelo. Se il firewall non risponde la pagina si apre lo stesso, senza dati."""
+    def leggi(forse=None, **comandi):
+        """Stato e altre letture insieme, in parallelo. Se il firewall non risponde la pagina si apre lo stesso, senza dati.
+        forse: comandi che un Firewallo vecchio può non avere; se mancano restano None, senza messaggi."""
+        comandi.update(forse or {})
         fw = collega(attuale())
         with ThreadPoolExecutor(4) as insieme:
             stato = insieme.submit(fw.esegui, "status")
@@ -174,7 +177,13 @@ def crea_app(cartella=None):
             try:
                 dati["stato"] = stato.result()
                 for nome, risposta in altri.items():
-                    dati[nome] = risposta.result()
+                    try:
+                        dati[nome] = risposta.result()
+                    except NonRaggiungibile:
+                        raise
+                    except ErroreFirewall:
+                        if nome not in (forse or {}):
+                            raise
             except NonRaggiungibile as e:
                 dati.update({"stato": None, "errore": str(e), **dict.fromkeys(comandi)})
             except ErroreFirewall as e:
@@ -221,6 +230,21 @@ def crea_app(cartella=None):
                 comando += [parola, f[campo]]
         return comando
 
+    GEO = {"geo": ["geo"], "paesi": ["geo", "countries"]}
+
+    def con_paesi(f, *lati):
+        """Se per un lato si sono scelti dei paesi vanno al posto dell'indirizzo: geo:IT,FR oppure geo:!IT."""
+        for lato in lati:
+            modo = request.form.get(f"{lato}_modo")
+            if modo not in ("solo", "tranne"):
+                continue
+            codici = list(dict.fromkeys(re.split(r"[\s,]+", request.form.get(f"{lato}_paesi", "")[:200].upper().strip(" ,"))))
+            f[lato] = f"geo:{'!' if modo == 'tranne' else ''}{','.join(codici)}"
+            if not regole.PAESI.fullmatch(f[lato]):
+                flash("Scegli da 1 a 20 paesi, con la sigla di due lettere: per esempio IT, FR.", "male")
+                return False
+        return True
+
     ZONE_VALIDE = {f"{a}2{b}" for a in regole.ZONE for b in regole.ZONE}
 
     # ---------- pagine ----------
@@ -260,7 +284,7 @@ def crea_app(cartella=None):
         da, a = request.args.get("da", "lan"), request.args.get("a", "wan")
         if f"{da}2{a}" not in ZONE_VALIDE:
             abort(404)
-        return render_template("regola.html", pagina="regole", d=leggi(), da=da, a=a, cambio=None, semplice=True,
+        return render_template("regola.html", pagina="regole", d=leggi(GEO), da=da, a=a, cambio=None, semplice=True,
                                libera=request.args.get("come") == "testo", modulo=scritto_prima())
 
     @app.get("/regole/<zona>/<int:n>")
@@ -268,7 +292,7 @@ def crea_app(cartella=None):
     def regola_modifica(zona, n):
         if zona not in ZONE_VALIDE:
             abort(404)
-        d, scritto = leggi(list=["list", zona]), scritto_prima(str(n))
+        d, scritto = leggi(GEO, list=["list", zona]), scritto_prima(str(n))
         r = next((r for r in d["zone"].get(zona, {"regole": []})["regole"] if r["n"] == n and r["tipo"] == "rule"), None)
         if r is None:
             if d["stato"]:
@@ -326,12 +350,21 @@ def crea_app(cartella=None):
     def aggiungi(zona=None):
         zona = zona_scelta(zona)
         f = campi("proto", "porta", "da", "a", "sorgente", "nome", "azione", "log", "n", "cima")
+        if not con_paesi(f, "da", "a"):
+            return riapri_regola(zona, f)
         comando = [f["proto"], f["porta"] or "any"]
         con_parole(comando, f, ("from", "da"), ("to", "a"), ("sport", "sorgente"), ("comment", "nome"))
         if f["log"]:
             comando.append("log")
         comando.append(f["azione"] if f["azione"] in regole.AZIONI else "accept")
         return scrivi_regola(zona, f, comando)
+
+    def riapri_regola(zona, f):
+        session["modulo"] = f  # non si riscrive tutto da capo
+        if f["n"]:
+            return redirect(url_for("regola_modifica", zona=zona, n=int(f["n"])))
+        da, a = regole.separa(zona)
+        return redirect(url_for("regola_nuova", da=da, a=a, come="testo" if "testo" in f else None))
 
     def scrivi_regola(zona, f, parole):
         """Aggiunge la regola, o con f["n"] la mette al posto di quella."""
@@ -347,11 +380,7 @@ def crea_app(cartella=None):
                 fatto["n"] = 1
         if fatto:
             return redirect(url_for("regole_inizio", _anchor=f"r-{zona}-{f['n'] or fatto.get('n', '')}"))
-        session["modulo"] = f  # non si riscrive tutto da capo
-        if f["n"]:
-            return redirect(url_for("regola_modifica", zona=zona, n=int(f["n"])))
-        da, a = regole.separa(zona)
-        return redirect(url_for("regola_nuova", da=da, a=a, come="testo" if "testo" in f else None))
+        return riapri_regola(zona, f)
 
     @app.post("/regole/<zona>/togli")
     @serve_firewall
@@ -383,7 +412,7 @@ def crea_app(cartella=None):
         n = sposta_numero(zona, lambda r: r["zones"][0]["rules"], ["list", zona], ["move", zona])
         return alla_tabella(f"r-{zona}-{n}" if n else None)
 
-    def ancora(prendi, elenco):
+    def ancora(prendi, elenco, cosa="le regole"):
         """Il numero della regola mandata dal modulo, se è ancora quella: i numeri cambiano se intanto qualcuno ha toccato il file."""
         n, prima = request.form.get("n", type=int), request.form.get("prima", "")
         try:
@@ -392,7 +421,7 @@ def crea_app(cartella=None):
             flash(str(e), "male")
             return None
         if n is None or ora.get(n) != prima:
-            flash("Intanto le regole sono cambiate: non ho toccato niente. Controlla e riprova.", "male")
+            flash(f"Intanto {cosa} sono cambiate: non ho toccato niente. Controlla e riprova.", "male")
             return None
         return n
 
@@ -491,12 +520,12 @@ def crea_app(cartella=None):
     def nat_nuova(tipo):
         if tipo not in ("porta", "uscita"):
             abort(404)
-        return render_template("nat_regola.html", pagina="nat", d=leggi(conf=["conf"]), tipo=tipo, cambio=None, modulo=scritto_prima())
+        return render_template("nat_regola.html", pagina="nat", d=leggi(GEO, conf=["conf"]), tipo=tipo, cambio=None, modulo=scritto_prima())
 
     @app.get("/nat/<int:n>")
     @serve_firewall
     def nat_modifica(n):
-        d, scritto = leggi(nat=["nat"], conf=["conf"]), scritto_prima(str(n))
+        d, scritto = leggi(GEO, nat=["nat"], conf=["conf"]), scritto_prima(str(n))
         r = next((regole.leggi_nat(r) for r in d["nat"]["rules"] if r["n"] == n), None) if d["nat"] else None
         modulo = regole.modulo_nat(r) if r else None
         if modulo is None:
@@ -513,20 +542,24 @@ def crea_app(cartella=None):
             fatto = cambia("NAT modificato", f"{n}: {' '.join(parole)}", "nat", "edit", n, *parole)
         else:
             fatto = cambia(azione, " ".join(parole), "nat", *parole)
-        if not fatto:
-            session["modulo"] = f
-            return False, redirect(url_for("nat_modifica", n=int(f["n"])) if f["n"] else
-                                   url_for("nat_nuova", tipo="uscita" if f.get("uscita") else "porta"))
-        return True, redirect(url_for("nat"))
+        return (True, redirect(url_for("nat"))) if fatto else (False, riapri_nat(f))
+
+    def riapri_nat(f):
+        session["modulo"] = f
+        return redirect(url_for("nat_modifica", n=int(f["n"])) if f["n"] else url_for("nat_nuova", tipo="uscita" if f.get("uscita") else "porta"))
 
     @app.post("/nat/pubblica")
     @serve_firewall
     def nat_pubblica():
         f = campi("interfaccia", "proto", "porta", "verso", "porta_interna", "da", "nome", "log", "apri", "n")
+        if not con_paesi(f, "da"):
+            return riapri_nat(f)
         comando = con_parole(["dnat", f["interfaccia"], f["proto"], f["porta"], f["verso"]], f,
                              ("toport", "porta_interna"), ("from", "da"), ("comment", "nome"))
         if f["log"]:
             comando.append("log")
+        if f["da"].startswith("geo:") and not f["n"]:
+            comando.append("first")                    # vale la prima che corrisponde: dopo una per tutti non servirebbe
         fatto, dopo = scrivi_nat("Porta pubblicata", f, comando)
         if fatto and f["apri"] in ("wan2lan", "wan2dmz"):
             # Il filtro vede il pacchetto già tradotto: indirizzo e porta interni
@@ -559,6 +592,33 @@ def crea_app(cartella=None):
     def nat_togli():
         togli_numero("nat", lambda r: r["rules"], ["nat"], ["nat", "del"])
         return redirect(url_for("nat"))
+
+    # ---------- paesi (GeoIP) ----------
+    @app.get("/geo")
+    @serve_firewall
+    def geo():
+        return render_template("geo.html", pagina="geo", d=leggi({"geo": ["geo"]}))
+
+    @app.post("/geo/<azione>")
+    @serve_firewall
+    def geo_azione(azione):
+        if azione == "aggiorna":
+            if agisci("Elenchi dei paesi aggiornati", "", "geo", "update", attesa=ATTESA_LUNGA):
+                flash("Elenchi aggiornati: valgono da subito.", "bene")
+        elif azione in ("accendi", "spegni"):
+            acceso = azione == "accendi"
+            if agisci("GeoIP acceso" if acceso else "GeoIP spento", "", "geo", "on" if acceso else "off", attesa=ATTESA_LUNGA):
+                try:
+                    regole_scritte = collega(attuale()).esegui("geo")["rules"]
+                except ErroreFirewall:
+                    regole_scritte = True
+                if regole_scritte:                     # senza regole per paese non cambia niente nel firewall
+                    db.scrivi("UPDATE firewall SET da_applicare=1 WHERE id=?", attuale()["id"])
+                flash(("GeoIP acceso." if acceso else "GeoIP spento.") + (" Le regole per paese cambiano quando premi Applica." if regole_scritte else
+                      " Ora puoi scegliere i paesi nelle regole e nel NAT." if acceso else ""), "bene")
+        else:
+            abort(404)
+        return redirect(url_for("geo"))
 
     # ---------- dpi ----------
     @app.get("/dpi")
@@ -711,6 +771,30 @@ def crea_app(cartella=None):
         elif "_flashes" not in session:
             flash("Niente da cambiare.", "bene")
         return redirect(url_for("rete"))
+
+    # ---------- rotte statiche ----------
+    @app.get("/rotte")
+    @serve_firewall
+    def rotte():
+        d = leggi({"rotte": ["route"]}, conf=["conf"])
+        elenco = [{**r, "scritta": regole.testo_rotta(r)} for r in d["rotte"]["routes"]] if d["rotte"] else []
+        return render_template("rotte.html", pagina="rotte", d=d, elenco=elenco, modulo=session.pop("modulo", {}))
+
+    @app.post("/rotte/aggiungi")
+    @serve_firewall
+    def rotta_aggiungi():
+        f = campi("rete", "gateway", "interfaccia", "metrica", "nome")
+        comando = con_parole(["route", "add", f["rete"]], f, ("via", "gateway"), ("dev", "interfaccia"), ("metric", "metrica"), ("comment", "nome"))
+        if not cambia("Rotta aggiunta", " ".join(comando[2:]), *comando):
+            session["modulo"] = f
+        return redirect(url_for("rotte"))
+
+    @app.post("/rotte/togli")
+    @serve_firewall
+    def rotta_togli():
+        if n := ancora(lambda r: [{"n": x["n"], "text": regole.testo_rotta(x)} for x in r["routes"]], ["route"], cosa="le rotte"):
+            cambia("Rotta tolta", request.form["prima"], "route", "del", n, fatto="Rotta tolta dal file. Resta attiva finché non premi Applica.")
+        return redirect(url_for("rotte"))
 
     # ---------- file ----------
     @app.get("/file")

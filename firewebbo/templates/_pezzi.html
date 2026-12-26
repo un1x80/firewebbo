@@ -17,6 +17,19 @@
 
 {% macro campo(etichetta, nome, valore='', esempio='', altro='') %}<label>{{ etichetta }}<input name="{{ nome }}" value="{{ valore or '' }}" placeholder="{{ esempio }}" {{ altro }}></label>{% endmacro %}
 
+{# Un indirizzo, o i paesi di una regola: pagina.js scrive i nomi al posto delle sigle #}
+{% macro luogo(x) %}{% if x.startswith('geo:') %}{% set tranne, codici = x|paesi %}{{ 'Tutti tranne' if tranne else 'Solo' }} <span data-paesi="{{ codici|join(',') }}">{{ codici|join(', ') }}</span>{% else %}{{ x or 'Qualsiasi' }}{% endif %}{% endmacro %}
+
+{# Indirizzo oppure paesi. Dalla parte di internet si può scegliere il paese: "guarda" è il campo che dice da che parte si è, "wan" i valori buoni #}
+{% macro da_dove(etichetta, nome, valore, guarda, wan) %}{% set valore = valore or '' %}{% set geo = valore.startswith('geo:') %}{% set tranne, codici = valore|paesi if geo else (false, []) %}
+<div class="da-dove" data-guarda="{{ guarda }}" data-wan="{{ wan }}">
+  {% if d.geo and (d.geo.enabled or geo) %}<label class="modo">Paese<select name="{{ nome }}_modo"><option value="">Tutti, o un indirizzo</option><option value="solo"{% if geo and not tranne %} selected{% endif %}>Solo alcuni paesi</option><option value="tranne"{% if tranne %} selected{% endif %}>Tutti tranne alcuni paesi</option></select></label>
+  <label class="quali">Quali paesi<input name="{{ nome }}_paesi" value="{{ codici|join(', ') }}" placeholder="IT, FR" maxlength="120"></label>{% endif %}
+  {{ campo(etichetta, nome, '' if geo else valore, 'Qualsiasi') }}
+  {% if d.geo and not d.geo.enabled %}<p class="nota modo">{{ 'Il GeoIP è spento: questa regola non funziona finché non lo accendi.' if geo else 'Per scegliere un paese' }} <a href="{{ url_for('geo') }}">{{ 'Accendi il GeoIP' if geo else 'accendi il GeoIP' }}</a></p>{% endif %}
+</div>{% endmacro %}
+{% macro elenco_paesi() %}{% if d.paesi %}<datalist id="paesi">{% for p in d.paesi.countries %}<option value="{{ p.name }}" data-codice="{{ p.code }}">{{ p.code }}</option>{% endfor %}</datalist>{% endif %}{% endmacro %}
+
 {% macro protocollo(scelto='') %}<label>Protocollo<select name="proto"><option value="tcp">TCP</option><option value="udp"{% if scelto == 'udp' %} selected{% endif %}>UDP</option></select></label>{% endmacro %}
 
 {% macro scegli_zona(etichetta, nome, scelta, vuota='', altro='') %}<label>{{ etichetta }}<select name="{{ nome }}" {{ altro }}>{% if vuota %}<option value="">{{ vuota }}</option>{% endif %}{% for z in ZONE %}<option value="{{ z }}"{% if z == scelta %} selected{% endif %}>{{ NOMI[z] }}</option>{% endfor %}</select></label>{% endmacro %}

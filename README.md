@@ -22,7 +22,8 @@ in quella riga scrivi `FIREWALLO_CTL_EDIT=no xargs` al posto di `xargs`: il rest
 
 Si fa tutto quello che c'è nel menù di Firewallo: regole, porte, NAT, DPI, interfacce, file di configurazione, log, backup,
 versioni della configurazione (elenco, differenze, ritorno a una versione), protezione DoS (limiti contro i flood dalla WAN,
-con i pacchetti scartati), IPS a zone con Suricata (modo, zone, avvisi, firme da ignorare), avvio e arresto. Per ogni regola si vede quanto ha accettato o bloccato (il contatore di nftables) e, se scrive nei log,
+con i pacchetti scartati), IPS a zone con Suricata (modo, zone, avvisi, firme da ignorare), regole e porte pubblicate per paese (GeoIP),
+rotte statiche, avvio e arresto. Per ogni regola si vede quanto ha accettato o bloccato (il contatore di nftables) e, se scrive nei log,
 le singole connessioni. File e backup fino a 64 KB.
 
 Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https (nginx, Caddy) e avviala con

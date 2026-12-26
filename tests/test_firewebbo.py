@@ -62,6 +62,32 @@ table ip nat {
                          [(True, 5), (True, 7), (True, 0), (False, None), (True, 3), (True, None), (False, None)])
         self.assertEqual(r["conta_porte"], [("TCP", "22", 12), ("TCP", "25", None)])
 
+    def test_paesi(self):
+        for scritta, da, modifica in (("geo saddr IT,FR tcp dport 22 counter accept", "geo:FR,IT", True), ("geo saddr != IT udp dport 1 counter drop", "geo:!IT", True),
+                                      ("ip saddr != 10.0.0.1 tcp dport 1 counter drop", "!= 10.0.0.1", False), ("ip saddr 10.0.0.1 geo saddr IT tcp dport 1 counter drop", "10.0.0.1", False)):
+            r = self.leggi(scritta)
+            self.assertEqual((r["da"], regole.modulo(r) is not None), (da, modifica), scritta)
+        self.assertEqual(regole.paesi("geo:!IT,FR"), (True, ["IT", "FR"]))
+
+        def riga(n, testo):
+            return {"n": n, "type": "rule", "chain": "wan2fw", "text": testo}
+        z = {"wan2fw": regole.zona({"zone": "wan2fw", "tcp": [], "udp": [], "rules": [
+            riga(1, "geo saddr IT,FR tcp dport 22 counter accept"), riga(2, "geo saddr != RU tcp dport 22 counter accept"),
+            riga(3, "geo saddr RU ip saddr 10.0.0.1 counter drop"), riga(4, "geo saddr CN counter drop")]})}
+        r = regole.conta(z, """table inet filter {
+\tset geo4_RU {
+\t\ttype ipv4_addr
+\t}
+\tchain wan2fw {
+\t\tip saddr @geo4_FR_IT tcp dport 22 counter packets 5 bytes 1 accept
+\t\tip6 saddr @geo6_FR_IT tcp dport 22 counter packets 2 bytes 1 accept
+\t\tip saddr != @geo4_RU tcp dport 22 counter packets 1 bytes 1 accept
+\t\tip6 saddr != @geo6_RU tcp dport 22 counter packets 0 bytes 1 accept
+\t\tip saddr @geo4_RU ip saddr 10.0.0.1 counter packets 4 bytes 1 drop
+\t}
+}""")["wan2fw"]["regole"]
+        self.assertEqual([(x["attiva"], x["pacchetti"]) for x in r], [(True, 7), (True, 1), (True, 4), (False, None)])
+
     def test_log_della_regola_giusta(self):
         v = regole.voce_log("2026-12-24T10:00:00 fw kernel: lan2wan : IN=a OUT=b SRC=10.0.0.9 DST=8.8.8.8 PROTO=TCP SPT=1 DPT=443")
         for testo, si in (("ip saddr 10.0.0.0/24 tcp dport 443 accept", True), ("tcp dport { 80, https } accept", True), ("tcp dport 400-500 drop", True),
@@ -475,6 +501,112 @@ class Pagine(unittest.TestCase):
         self.manda("/ips/zone")
         self.assertIn('IPS_ZONES=""', conf.read_text())
         self.assertNotIn("IPS ", self.applica())
+
+    def ha(self, comando):
+        return f"do_{comando} ()" in (self.d / "usr/sbin/firewallo-ctl").read_text()
+
+    def test_rotte(self):
+        p = self.pagina("/rotte")
+        if not self.ha("route"):
+            self.assertIn("non ha ancora le rotte statiche", p)
+            return
+        self.assertIn("Nessuna rotta statica", p)
+        self.assertIn("10.0.0.0/24 dev ens18", p)                                              # quelle del sistema
+        p = self.manda("/rotte/aggiungi", rete="10.20.0.0/16", nome="sede 2").get_data(as_text=True)
+        self.assertIn("is missing", p)
+        self.assertIn('value="10.20.0.0/16"', p)                                              # il modulo resta compilato
+        p = self.manda("/rotte/aggiungi", rete="10.20.0.0/16", gateway="10.0.0.254", nome="sede 2").get_data(as_text=True)
+        self.assertIn("Da applicare", p)
+        self.manda("/rotte/aggiungi", rete="10.30.0.0/16", gateway="172.31.0.1", metrica="5")
+        self.applica()
+        p = self.pagina("/rotte")
+        self.assertIn("Attiva</span>", p)
+        self.assertIn("Non funziona</span>", p)                                               # quel gateway non c'è
+        self.assertIn("10.20.0.0/16 via 10.0.0.254", p)
+        self.assertIn("10.30.0.0/16 via 172.31.0.1", self.pagina("/file/routes"))
+        self.assertIn("Intanto le rotte sono cambiate", self.manda("/rotte/togli", n="1", prima="x").get_data(as_text=True))
+        for _ in range(2):
+            prima = html.unescape(re.search(r'name="prima" value="([^"]*)"', self.pagina("/rotte"))[1])
+            self.manda("/rotte/togli", n="1", prima=prima)
+        self.assertIn("Nessuna rotta statica", self.pagina("/rotte"))
+        self.applica()
+        self.assertNotIn("via 10.0.0.254", self.pagina("/rotte"))
+        self.assertIn("Rotta tolta", self.pagina("/registro"))
+
+    def test_paesi(self):
+        p = self.pagina("/geo")
+        if not self.ha("geo"):
+            self.assertIn("non ha ancora le regole per paese", p)
+            self.assertNotIn("GeoIP è spento", self.pagina("/regole/nuova?da=wan&a=fw"))
+            return
+        self.assertEqual(self.manda("/geo/boh").status_code, 404)
+        self.assertIn("Mai scaricati", p)
+        self.assertIn('href="https://db-ip.com"', p)
+        p = self.pagina("/regole/nuova?da=wan&a=fw")
+        self.assertIn("accendi il GeoIP", p)
+        self.assertNotIn('name="da_modo"', p)
+        p = self.manda("/geo/accendi").get_data(as_text=True)
+        self.assertIn("Ora puoi scegliere i paesi", p)
+        self.assertNotIn("Mai scaricati", p)
+        p = self.pagina("/regole/nuova?da=wan&a=fw")
+        self.assertIn('<option value="Italia" data-codice="IT">', p)
+        regola = {"zona_da": "wan", "zona_a": "fw", "proto": "tcp", "porta": "2222", "nome": "ssh paese", "azione": "accept"}
+        prima = self.file("wan2fw")
+        for no in ("", "ITA", "I;", "../"):
+            p = self.manda("/regole/aggiungi", **regola, da_modo="solo", da_paesi=no).get_data(as_text=True)
+            self.assertIn("Scegli da 1 a 20 paesi", p, no)
+            self.assertIn('value="ssh paese"', p)
+            self.assertRegex(p, r'name="da_modo">.*<option value="solo" selected>')
+        self.assertEqual(self.file("wan2fw"), prima)
+        # l'indirizzo scritto prima di scegliere il paese non conta
+        self.manda("/regole/aggiungi", **regola, da="1.2.3.4", da_modo="solo", da_paesi="it, FR")
+        self.assertRegex(self.file("wan2fw"), r"geo saddr (IT,FR|FR,IT) tcp dport 2222 counter accept")
+        p = self.pagina("/regole")
+        n = re.search(r'data-n="(\d+)" id="r-wan2fw-\d+"[^>]*ssh paese', p)[1]
+        self.assertIn('Solo <span data-paesi="FR,IT">FR, IT</span>', p)
+        a = self.applica()
+        self.assertIn("ip saddr @geo4_FR_IT tcp dport 2222", a)
+        riga = re.search(rf'(?s)<tr [^>]*id="r-wan2fw-{n}".*?</tr>', self.pagina("/regole"))[0]
+        self.assertIn("Connessioni accettate", riga)                                          # riconosciuta tra le caricate
+        # modifica: tutti tranne; il modulo si riapre con i paesi giusti
+        m = self.pagina(f"/regole/wan2fw/{n}")
+        self.assertIn('name="da_paesi" value="FR, IT"', m)
+        com_era = html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1])
+        self.manda("/regole/wan2fw/aggiungi", **regola, n=n, prima=com_era, da_modo="tranne", da_paesi="RU")
+        self.assertIn("geo saddr != RU tcp dport 2222", self.file("wan2fw"))
+        self.assertIn('Tutti tranne <span data-paesi="RU">', self.pagina("/regole"))
+        # verso internet il paese è la destinazione
+        self.manda("/regole/aggiungi", zona_da="lan", zona_a="wan", proto="tcp", porta="any", nome="no russia", azione="drop", a_modo="solo", a_paesi="RU", cima="1")
+        self.assertIn("geo daddr RU", next(x for x in self.file("lan2wan").splitlines() if x.startswith("$NFT")))
+        # NAT: davanti alle altre, e la regola del filtro ha lo stesso paese
+        nat = self.d / "etc/firewallo/nat/firewallo.nat"
+        p = self.manda("/nat/pubblica", interfaccia="ens19", proto="tcp", porta="4443", verso="10.40.40.50", porta_interna="443", nome="paese", da_modo="solo",
+                       da_paesi="IT", apri="wan2dmz").get_data(as_text=True)
+        self.assertIn('Solo <span data-paesi="IT">', p)
+        self.assertIn("4443", next(x for x in nat.read_text().splitlines() if x.startswith("$NFT")))
+        self.assertIn("geo saddr IT ip daddr 10.40.40.50 tcp dport 443", self.file("wan2dmz"))
+        self.assertIn('name="da_paesi" value="IT"', self.pagina("/nat/1"))
+        a = self.applica()
+        self.assertRegex(a, r'iifname "ens19" ip saddr @geo4_IT tcp dport 4443 .*dnat to 10.40.40.50:443')
+        self.assertIn("Connessioni tradotte", re.search(r'(?s)<tr id="n-1".*?</tr>', self.pagina("/nat"))[0])
+        # spento: le regole restano scritte ma non caricate, e si dice
+        p = self.pagina("/geo")
+        self.assertIn("i paesi bloccati non sono più bloccati", p)
+        self.assertEqual(p.count('title="Modifica"'), 4)
+        p = self.manda("/geo/spegni").get_data(as_text=True)
+        self.assertIn("quando premi Applica", p)
+        self.assertIn("4 regole per paese sono scritte", p)
+        self.assertNotIn("@geo", self.applica())
+        self.assertIn("questa regola non funziona", self.pagina(f"/regole/wan2fw/{n}"))
+        # via tutto, per le altre prove
+        for zona, n in (("wan2fw", n), ("lan2wan", 1), ("wan2dmz", None)):
+            t = self.pagina("/regole")
+            for m in re.finditer(rf'(?s)<tr [^>]*id="r-{zona}-(\d+)".*?</tr>', t):
+                if "data-paesi" in m[0]:
+                    self.manda(f"/regole/{zona}/togli", n=m[1], prima=html.unescape(re.search(r'name="prima" value="([^"]*)"', m[0])[1]))
+        self.manda("/nat/togli", n="1", prima=html.unescape(re.search(r'name="prima" value="([^"]*)"', self.pagina("/nat/1"))[1]))
+        self.assertIn("Nessuna regola usa i paesi", self.pagina("/geo"))
+        self.applica()
 
     def test_rete(self):
         p = self.pagina("/rete")
