@@ -19,6 +19,7 @@ from .firewall import ErroreFirewall, Firewall, NonRaggiungibile
 
 SECONDI_PROVA = 60
 ATTESA_LUNGA = 240  # Suricata riprova tutte le firme: con l'IPS acceso ci mette anche più di un minuto
+PERIODI_IPS = {k: v for k, v in regole.PERIODI.items() if k != "1m"}      # Suricata: avvisi e siti bloccati
 MASSIMO = 64 * 1024  # file modificabili e backup: viaggiano come argomento di un comando
 TENTATIVI, FINESTRA = 5, 300  # accessi sbagliati dallo stesso indirizzo, in secondi
 PASSWORD_FINTA = generate_password_hash(secrets.token_hex())
@@ -76,6 +77,7 @@ def crea_app(cartella=None):
     app.jinja_env.filters["quando"] = lambda t: time.strftime("%d/%m/%Y %H:%M", time.localtime(t))
     app.jinja_env.filters["migliaia"] = lambda n: f"{n:,}".replace(",", ".")
     app.jinja_env.filters["paesi"] = regole.paesi
+    app.jinja_env.filters["eccezioni"] = regole.eccezioni
     app.jinja_env.globals.update(ZONE=regole.ZONE, NOMI=regole.NOMI, AZIONI=regole.AZIONI, separa=regole.separa)
 
     # ---------- accesso ----------
@@ -620,15 +622,74 @@ def crea_app(cartella=None):
             abort(404)
         return redirect(url_for("geo"))
 
-    # ---------- dpi ----------
+    # ---------- siti e app ----------
     @app.get("/dpi")
     @serve_firewall
     def dpi():
+        periodo = request.args.get("periodo")
+        periodo = periodo if periodo in PERIODI_IPS else "1d"
+        d = leggi({"siti": ["sites"], "colpi": ["sites", "hits", periodo]})
+        if d["siti"]:
+            return render_template("siti.html", pagina="dpi", d=d, periodo=periodo, PERIODI=PERIODI_IPS)
+        if not d["stato"]:
+            return render_template("dpi.html", pagina="dpi", d={**d, "dpi": None}, reti=[], modulo={})
+        # Firewallo senza le regole sui siti: reti controllate e un elenco di blocchi per tutte
         d = leggi(dpi=["dpi"], conf=["conf"])
         # Le reti a cui valgono i blocchi: l'origine delle regole con un nome, senza quelle che rifiutano solo QUIC
         regole_dpi = [regole.leggi(r) for r in d["dpi"]["traffic"]["rules"]] if d["dpi"] else []
         reti = list(dict.fromkeys(r["da"] or "tutte le reti IPv4" for r in regole_dpi if r["nome"] in d["dpi"]["names"]))
         return render_template("dpi.html", pagina="dpi", d=d, reti=reti, modulo=session.pop("modulo", {}))
+
+    def modulo_siti(cambio=None):
+        """Il modulo di una regola: quello appena mandato e rifiutato, quello scritto nel firewall, o vuoto."""
+        d = leggi({"siti": ["sites"]}, conf=["conf"])
+        if not d["siti"]:
+            return redirect(url_for("dpi"))
+        r = next((r for r in d["siti"]["rules"] if r["n"] == cambio and not r.get("error")), None)
+        if cambio and not r:
+            flash("Questa regola non c'è più, o non si può aprire nel modulo.", "male")
+            return redirect(url_for("dpi"))
+        modulo = session.pop("modulo", None) or regole.modulo_siti(r, d["siti"]["services"], ", ".join(d["conf"]["conf"].get("LANRANGE", "").split()))
+        testo = modulo.get("prima") or (r and r["text"])           # com'era quando si è aperto il modulo la prima volta
+        return render_template("siti_regola.html", pagina="dpi", d=d, modulo=modulo, cambio={"n": cambio, "testo": testo} if cambio else None)
+
+    @app.get("/siti/nuova")
+    @serve_firewall
+    def siti_nuova():
+        return modulo_siti()
+
+    @app.get("/siti/<int:n>")
+    @serve_firewall
+    def siti_modifica(n):
+        return modulo_siti(n)
+
+    @app.post("/siti")
+    @serve_firewall
+    def siti_salva():
+        f = campi("nome", "azione", "da", "da_no", "a", "a_no", "proto", "porta", "quic", "accesa", "siti", "n", "prima")
+        f["servizi"] = request.form.getlist("servizio")
+        comando = regole.comando_siti(f)
+        n = None
+        if f["n"] and not (n := ancora(lambda r: r["rules"], ["sites"])):
+            return redirect(url_for("dpi"))
+        comando = ["sites", "edit", n, *comando] if n else ["sites", "add", *comando]
+        if cambia("Regola siti e app modificata" if n else "Regola siti e app aggiunta", " ".join(map(str, comando[2:])), *comando):
+            return redirect(url_for("dpi"))
+        session["modulo"] = f
+        return redirect(url_for("siti_modifica", n=int(n)) if n else url_for("siti_nuova"))
+
+    @app.post("/siti/<azione>")
+    @serve_firewall
+    def siti_azione(azione):
+        if azione == "trasforma":
+            cambia("Blocchi trasformati in regole", "", "sites", "convert", fatto="Fatto: ora sono regole, con lo stesso effetto. Premi Applica.")
+        elif azione in ("accendi", "spegni", "togli"):
+            nome, comando = {"accendi": ("Regola siti e app accesa", "on"), "spegni": ("Regola siti e app spenta", "off"), "togli": ("Regola siti e app eliminata", "del")}[azione]
+            if n := ancora(lambda r: r["rules"], ["sites"]):
+                cambia(nome, request.form["prima"], "sites", comando, n)
+        else:
+            abort(404)
+        return redirect(url_for("dpi"))
 
     @app.post("/dpi/<azione>")
     @serve_firewall
@@ -691,7 +752,7 @@ def crea_app(cartella=None):
         if periodo not in ("1h", "1d", "1w"):
             abort(404)
         d = leggi(ips=["ips"], avvisi=["ips", "alerts", periodo])
-        return render_template("ips.html", pagina="ips", d=d, periodo=periodo, PERIODI={k: v for k, v in regole.PERIODI.items() if k != "1m"},
+        return render_template("ips.html", pagina="ips", d=d, periodo=periodo, PERIODI=PERIODI_IPS,
                                MODI=regole.MODI_IPS, da_caricare=bool(d["ips"]) and regole.ips_da_caricare(d["ips"]))
 
     def ips_fatto(testo):

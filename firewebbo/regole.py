@@ -204,10 +204,43 @@ def zone_scelte(conf, modulo):
     return elenchi
 
 
+# ---------- siti e app ----------
+def eccezioni(testo):
+    """"10.0.0.0/24,!10.0.0.5" -> (["10.0.0.0/24"], ["10.0.0.5"])"""
+    pezzi = [] if testo == "any" else testo.split(",")
+    return [p for p in pezzi if not p.startswith("!")], [p[1:] for p in pezzi if p.startswith("!")]
+
+
+def modulo_siti(r, servizi, lan=""):
+    """Campi del modulo da una regola di "firewallo-ctl sites", o quelli di una nuova."""
+    if not r:
+        return {"da": lan, "quic": True, "accesa": True, "servizi": [], "siti": ""}
+    (da, da_no), (a, a_no) = eccezioni(r["from"]), eccezioni(r["to"])
+    return {"nome": r["name"], "azione": r["action"], "accesa": r["on"], "da": ", ".join(da), "da_no": ", ".join(da_no), "a": ", ".join(a), "a_no": ", ".join(a_no),
+            "proto": "" if r["proto"] == "any" else r["proto"], "porta": "" if r["port"] == "any" else r["port"], "quic": r["quic"],
+            "servizi": [s for s in r["sites"] if s in servizi], "siti": ", ".join(s for s in r["sites"] if s not in servizi)}
+
+
+def comando_siti(f):
+    """Il contrario: le parole dopo "sites add" o "sites edit n". I valori li controlla firewallo-ctl."""
+    def lista(testo, segno=""):
+        return [segno + p.lstrip("!") if segno else p for p in re.split(r"[\s,;]+", testo) if p]
+    parole = [f["nome"], "alert" if f["azione"] == "alert" else "block", ",".join(f["servizi"] + lista(f["siti"]))]
+    for parola, campo in (("from", "da"), ("to", "a")):
+        if tutti := lista(f[campo]) + lista(f[campo + "_no"], "!"):
+            parole += [parola, ",".join(tutti)]
+    if f["proto"] in ("tcp", "udp"):
+        parole.append(f["proto"])
+    if f["porta"]:
+        parole += ["port", f["porta"]]
+    return parole + ([] if f["quic"] else ["noquic"]) + ([] if f["accesa"] else ["off"])
+
+
 # ---------- file e log ----------
 FILE = {"conf": ("firewallo.conf", "Interfacce, reti, DNS"), "nat": ("firewallo.nat", "NAT"),
         "mangle": ("firewallo.mangle", "Marcature e MSS"), "routes": ("route/static", "Rotte statiche, una per riga"),
         "route": ("firewallo.route", "Script tuo, eseguito a ogni avvio delle regole"),
+        "sites": ("suricata/sites", "Regole su siti e app, una per riga"),
         "dpi": ("filter/dpi", "Traffico mandato a Suricata"), "interfaces": ("network/interfaces", "Rete della macchina"),
         "sysctl": ("sysctl.d/firewallo.conf", "Impostazioni del kernel")}
 PERIODI = {"1m": "Ultimo minuto", "1h": "Ultima ora", "1d": "Ultimo giorno", "1w": "Ultima settimana"}

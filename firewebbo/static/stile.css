@@ -130,3 +130,5 @@ progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius:
 [hidden] { display: none !important; } .da-dove { display: grid; gap: 13px; } .tendina.sinistra { justify-self: start; } .tendina.sinistra > div { right: auto; left: 0; width: min(380px, 80vw); }
 .scelti { display: flex; flex-wrap: wrap; gap: 6px; } .scelti:empty { display: none; } .scelti button { padding: 2px 8px; font-weight: 400; background: var(--testa); border-color: #555555; }
 .fila { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 13px; }
+.azioni { display: flex; justify-content: flex-end; align-items: center; gap: 6px; } tr.spenta td:not(:last-child) { opacity: .55; } td > small { display: block; }
+.servizi.spunte { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 9px 14px; }

@@ -3,6 +3,7 @@ import html
 import io
 import os
 import re
+import shlex
 import subprocess
 import tempfile
 import time
@@ -414,7 +415,81 @@ class Pagine(unittest.TestCase):
         self.manda("/nat/togli", n=n, prima=prima)
         self.assertNotIn("voip", f.read_text())
 
+    def test_siti(self):
+        if not self.ha("sites"):
+            self.assertIn("Reti controllate", self.pagina("/dpi"))
+            self.assertIn("Reti controllate", self.pagina("/siti/nuova"))
+            return
+        file = self.d / "etc/firewallo/suricata/sites"
+        prima = lambda n: html.unescape(re.findall(r'name="n" value="%d"><input type="hidden" name="prima" value="([^"]*)"' % n, self.pagina("/dpi"))[0])
+        p = self.pagina("/dpi")
+        self.assertIn("Nessuna regola", p)
+        self.assertIn("niente social</td><td>Facebook</td><td class=\"mono\">10.0.0.23", p)          # cosa hanno fermato
+        self.assertNotIn("Blocchi fatti prima", p)
+        p = self.pagina("/siti/nuova")
+        self.assertIn('name="da" value="10.0.0.0/24"', p)
+        self.assertIn('value="YouTube">', p)
+        if "manca Suricata" in self.pagina("/dpi"):
+            return
+        r = dict(nome="niente social", azione="block", da="10.0.0.0/24 10.1.0.7", da_no="10.0.0.5", a="", porta="443", quic="1", accesa="1",
+                 siti="https://www.example.com/pagina\naltro.it", servizio=["YouTube", "Facebook"])
+        # un valore sbagliato: non si scrive niente e il modulo resta com'era
+        p = self.manda("/siti", **{**r, "da_no": "10.9.0.5"}).get_data(as_text=True)
+        self.assertIn("is not inside the networks", p)
+        self.assertIn('name="da_no" value="10.9.0.5"', p)
+        self.assertIn('value="Facebook" checked', p)
+        self.assertFalse(file.exists() and "social" in file.read_text())
+        self.assertIn("Da applicare", self.manda("/siti", **r).get_data(as_text=True))
+        self.assertEqual(file.read_text(), "on|block|10.0.0.0/24,10.1.0.7,!10.0.0.5|any|any|443|quic|YouTube,Facebook,example.com,altro.it|niente social\n")
+        a = self.applica()
+        self.assertIn('comment "SITES niente social"', a)
+        self.assertIn('comment "SITES_QUIC niente social"', a)
+        p = self.pagina("/dpi")
+        self.assertIn("Attiva</span>", p)
+        self.assertNotIn("Da applicare", p)
+        self.assertNotIn("sta ancora leggendo", p)
+        self.assertIn("rule: on|block", (self.d / "var/lib/firewallo/sites/active.rules").read_text())
+        self.assertIn("niente social", self.pagina("/file/sites"))
+        # modulo di quella scritta: salvarlo uguale non cambia niente
+        p = self.pagina("/siti/1")
+        for pezzo in ('name="da" value="10.0.0.0/24, 10.1.0.7"', 'name="da_no" value="10.0.0.5"', ">example.com, altro.it</textarea>", 'value="YouTube" checked'):
+            self.assertIn(pezzo, p)
+        scritto = file.read_text()
+        self.manda("/siti", **r, n="1", prima=prima(1))
+        self.assertEqual(file.read_text(), scritto)
+        self.assertIn("Intanto le regole sono cambiate", self.manda("/siti", **r, n="1", prima="x").get_data(as_text=True))
+        # cambiata: segnala soltanto, verso un indirizzo, senza QUIC
+        self.manda("/siti", nome="spia", azione="alert", a="1.2.3.4", proto="tcp", siti="example.com", accesa="1", n="1", prima=prima(1))
+        self.assertEqual(file.read_text(), "on|alert|any|1.2.3.4|tcp|any|noquic|example.com|spia\n")
+        self.assertIn("Spenta</span>", self.manda("/siti/spegni", n="1", prima=prima(1)).get_data(as_text=True))
+        self.assertNotIn("SITES", self.applica())
+        self.manda("/siti/accendi", n="1", prima=prima(1))
+        self.assertIn('ip daddr 1.2.3.4', next(x for x in self.applica().splitlines() if "SITES spia" in x))
+        self.assertEqual(self.manda("/siti/boh").status_code, 404)
+        # riga rovinata a mano: si vede e si può togliere
+        file.write_text(file.read_text() + "on|block|boh|any|any|any|quic|a.it|<b>rotta</b>\n")
+        p = self.pagina("/dpi")
+        self.assertIn("Sbagliata</span>", p)
+        self.assertNotIn("<b>rotta</b>", p)
+        self.manda("/siti/togli", n="2", prima=prima(2))
+        self.manda("/siti/togli", n="1", prima=prima(1))
+        self.assertIn("Nessuna regola", self.pagina("/dpi"))
+        self.assertNotIn("SITES", self.applica())
+        self.assertIn("Regola siti e app eliminata", self.pagina("/registro"))
+        # blocchi di prima: si vedono, e diventano una regola con lo stesso effetto
+        ctl = lambda *c: subprocess.run(["ssh", "demo", "--", shlex.join(c)], check=True, capture_output=True)
+        ctl("dpi", "add", "UFFICIO", "10.0.0.0/24", "0.0.0.0/0", "tcp", "port", "80", "noquic")
+        ctl("dpi", "block", "YouTube")
+        self.assertIn("<b>YouTube</b>: bloccato per il traffico di <b>UFFICIO</b>", self.pagina("/dpi"))
+        p = self.manda("/siti/trasforma").get_data(as_text=True)
+        self.assertNotIn("Blocchi fatti prima", p)
+        self.assertEqual(file.read_text(), "on|block|10.0.0.0/24|any|tcp|80|noquic|YouTube|UFFICIO\n")
+        self.manda("/siti/togli", n="1", prima=prima(1))
+        self.applica()
+
     def test_dpi(self):
+        if self.ha("sites"):                                                                   # la pagina vecchia non c'è più
+            return
         p = self.manda("/dpi/aggiungi", nome="UFFICIO", da="10.0.0.0/24", quic="1").get_data(as_text=True)
         self.assertIn("<b>UFFICIO</b>", p)
         self.assertIn('tutte queste reti insieme: <b class="mono">10.0.0.0/24</b>', p)
