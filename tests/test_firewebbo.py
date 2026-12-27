@@ -9,10 +9,11 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import firewebbo
 from firewebbo import db, lingua, regole
-from firewebbo.firewall import HOST
+from firewebbo.firewall import HOST, ErroreFirewall, Firewall, NonRaggiungibile
 from werkzeug.security import generate_password_hash
 
 RADICE = Path(__file__).resolve().parent.parent
@@ -440,6 +441,20 @@ class Pagine(unittest.TestCase):
         a = re.search(r"(?s)chain dmz2vpns {.*?}", self.applica())[0]
         self.assertLess(a.index("dport 71"), a.index("dport 70"))
 
+    def test_colori_delle_zone(self):
+        p = self.pagina("/regole")
+        self.assertIn('class="sfuma da-lan a-wan"', p)
+        gruppi = [set(re.findall(r'data-gruppo="(\w+)/', g)) for g in p.split('<tbody class="gruppo">')[1:]]
+        self.assertGreater(len(gruppi), 2)
+        self.assertTrue(all(len(g) == 1 for g in gruppi[:-1]))       # un gruppo per ogni coppia di zone, poi "Tutto il resto"
+        self.manda("/nat/pubblica", interfaccia="ens19", proto="tcp", porta="8081", verso="10.40.40.20", porta_interna="80", nome="web", apri="no")
+        self.manda("/nat/uscita", interfaccia="ens19", da="10.40.40.0/24", nome="dmz fuori")
+        self.manda("/nat/uscita", interfaccia="ens77", da="172.31.0.0/16", nome="sconosciuta")
+        p = self.pagina("/nat")
+        self.assertRegex(p, r'class="sfuma da-wan a-dmz"[^>]*>(?:(?!</tr>).)*<b>web</b>')
+        self.assertRegex(p, r'class="sfuma da-dmz a-wan"[^>]*>(?:(?!</tr>).)*<b>dmz fuori</b>')
+        self.assertRegex(p, r'<tr id="n-\d+" data-gruppo[^>]*>(?:(?!</tr>).)*<b>sconosciuta</b>')
+
     def test_ordine_nat(self):
         f = self.d / "etc/firewallo/nat/firewallo.nat"
         for rete in ("10.21.0.0/24", "10.22.0.0/24"):
@@ -590,6 +605,37 @@ class Pagine(unittest.TestCase):
         self.assertIn("Protezione DoS cambiata", self.pagina("/registro"))
         self.manda("/dos")                                                                    # tutto spento
         self.assertNotIn("dos_", self.applica())
+
+    def test_chi_supera_i_limiti_dos(self):
+        vero, risposta = Firewall.esegui, {}
+
+        def finto(fw, *a, **k):
+            if a[:2] != ("dos", "hits"):
+                return vero(fw, *a, **k)
+            chiesti.append(a[2])
+            if isinstance(risposta["r"], Exception):
+                raise risposta["r"]
+            return {"ok": True, "hits": risposta["r"]}
+        chiesti = []
+        with mock.patch.object(Firewall, "esegui", finto):
+            risposta["r"] = [{"address": "203.0.113.7", "type": "syn", "by": "src", "lines": 3400, "last": "2026-12-27T23:41:00+01:00"},
+                             {"address": "2001:db8:0:1::/64", "type": "udp", "by": "src", "lines": 12, "last": "2026-12-27T22:00:00+0100"},
+                             {"address": "198.51.100.2", "type": "icmp", "by": "dst", "lines": 5, "last": "2026-12-27T21:00:00+01:00"}]
+            p = self.pagina("/dos?periodo=1w")
+            for testo in ("203.0.113.7", "2001:db8:0:1::/64", "SYN flood, per origine", "ICMP flood, per destinazione", "Chi riceve", ">3.400</a>", "periodo=1w&amp;filtro=DOS_SYN_SRC"):
+                self.assertIn(testo, p)
+            risposta["r"] = []
+            self.assertIn("Nessuno ha superato i limiti", self.pagina("/dos?periodo=boh"))
+            self.assertEqual(chiesti, ["1w", "1d"])
+            risposta["r"] = NonRaggiungibile("Il firewall non ha risposto in tempo.")           # i limiti restano visibili
+            p = self.pagina("/dos")
+            self.assertIn("Non si può leggere adesso", p)
+            self.assertIn('name="limite-syn-src"', p)
+            risposta["r"] = ErroreFirewall("usage: firewallo-ctl dos set ...")                  # Firewallo senza "dos hits"
+            p = self.pagina("/dos")
+            self.assertNotIn("Chi ha superato", p)
+            self.assertNotIn("usage:", p)
+            self.assertIn('name="limite-syn-src"', p)
 
     def test_ips(self):
         p = self.pagina("/ips")

@@ -16,6 +16,13 @@
     <td>{% if not x.loaded %}<span class="stato medio">{{ _('Da applicare') }}</span>{% elif x.packets is none %}—{% else %}<a href="{{ url_for('log', periodo='1d', filtro=x.log) }}" title="{{ _('Vedi nei log') }}">{{ x.packets|migliaia }}</a>{% endif %}</td>{% endfor %}</tr>
   {% endfor %}</tbody></table></div></section>
 <div class="fondo"><button>{{ _('Salva') }}</button><span class="nota">{{ _("Diventa attiva con Applica. I pacchetti scartati si contano dall'ultimo Applica.") }}</span></div></form>
+{% if PERIODI and colpi is not none %}
+<form class="barra in-mezzo" method="get"><h2>{{ _('Chi ha superato i limiti') }}</h2><label>{{ _('Periodo') }}<select name="periodo">{% for k, v in PERIODI.items() %}<option value="{{ k }}"{% if k == periodo %} selected{% endif %}>{{ _(v) }}</option>{% endfor %}</select></label><button class="secondario" data-attesa="">{{ _('Mostra') }}</button></form>
+<section class="pannello">{% if colpi %}<div class="scorri"><table class="fitta"><thead><tr><th>{{ _('Indirizzo') }}</th><th>{{ _('Limite superato') }}</th><th>{{ _('Righe nei log') }}</th><th>{{ _('Ultima volta') }}</th></tr></thead><tbody>
+  {% for x in colpi %}<tr><td class="taglia"><span class="mono">{{ x.breve }}</span><small>{{ _('Chi manda') if x.by == 'src' else _('Chi riceve') }}</small></td><td>{{ _('{p1}, per origine', p1=x.nome) if x.by == 'src' else _('{p1}, per destinazione', p1=x.nome) }}</td><td><a href="{{ url_for('log', periodo=periodo, filtro=x.log) }}" title="{{ _('Vedi nei log') }}">{{ x.lines|migliaia }}</a></td><td class="intero">{{ x.quando|quando }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<p class="vuoto">{{ _('Nessuno ha superato i limiti in questo periodo.') if colpi is not false else _('Non si può leggere adesso.') }}</p>{% endif %}</section>
+{% if colpi %}<p class="fondo nota">{{ _('Sono righe nei log, non pacchetti: per ogni limite se ne scrivono al massimo 10 al secondo, quindi in un attacco forte qualche indirizzo può mancare. Il totale dei pacchetti è nella colonna Scartati. Si vedono al massimo 200 indirizzi, prima quelli con più righe.') }}</p>{% endif %}
+{% endif %}
 <div class="nota spiegazione">
   <p>{{ _h('<b>Come funziona.</b> Chi supera i pacchetti al secondo viene scartato finché non rallenta. Il burst è quanti pacchetti può mandare di colpo prima che il limite scatti.') }}</p>
   <p>{{ _('Contano i ping e le connessioni aperte da internet, anche quelle già in corso. Le risposte a connessioni aperte da LAN e DMZ, come i download, non contano.') }}</p>

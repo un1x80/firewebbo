@@ -514,6 +514,7 @@ def crea_app(cartella=None):
         elenco = [regole.leggi_nat(r) for r in d["nat"]["rules"]] if d["nat"] else []
         for x in regole.vicine(elenco):
             x["semplice"] = regole.modulo_nat(x) is not None
+            x["zona_da"], x["zona_a"] = regole.zone_nat(x, d["conf"]["conf"]) if d["conf"] else ("", "")
         if d["attive"]:
             automatiche = regole.conta_nat(elenco, d["attive"]["text"])
         return render_template("nat.html", pagina="nat", d=d, elenco=elenco, automatiche=automatiche)
@@ -756,8 +757,21 @@ def crea_app(cartella=None):
     @app.get("/dos")
     @serve_firewall
     def dos():
-        d = leggi(dos=["dos"])
-        return render_template("dos.html", pagina="dos", d=d, righe=regole.limiti_dos(d["dos"]) if d["dos"] else [], scritto=session.pop("modulo", {}))
+        periodo = request.args.get("periodo", "1d")
+        periodo = periodo if periodo in PERIODI_IPS else "1d"
+        fw = collega(attuale())
+
+        def chi():
+            # A parte da leggi: se cercare nei log va storto o dura troppo, i limiti si vedono lo stesso
+            try:
+                return regole.colpi_dos(fw.esegui("dos", "hits", periodo))
+            except ErroreFirewall as e:
+                return None if "usage:" in str(e) else False          # None: questo Firewallo non ha ancora il comando
+        with ThreadPoolExecutor(1) as insieme:
+            colpi = insieme.submit(chi)
+            d = leggi(dos=["dos"])
+            colpi = colpi.result()
+        return render_template("dos.html", pagina="dos", d=d, colpi=colpi, periodo=periodo, PERIODI=PERIODI_IPS, righe=regole.limiti_dos(d["dos"]) if d["dos"] else [], scritto=session.pop("modulo", {}))
 
     @app.post("/dos")
     @serve_firewall

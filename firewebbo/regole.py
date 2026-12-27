@@ -3,6 +3,7 @@ import ipaddress
 import re
 import socket
 from collections import Counter
+from datetime import datetime
 
 from .lingua import N, T
 
@@ -191,6 +192,30 @@ ZONE_CONF = {"LANIF": "lan", "WANIF": "wan", "DMZIF": "dmz", "VPNIF": "vpns"}
 CAMPI_CONF = ("LANRANGE", "DMZRANGE", "DNS1", "DNS2", "DNS3", "DNS4", "IPV6", "DEBUG", "LANG")
 
 
+def zone_nat(r, conf):
+    """Zona di origine e di destinazione di una regola NAT, dall'interfaccia e dalle reti di firewallo.conf; "" se non si capisce."""
+    if r["tipo"] != "rule":
+        return "", ""
+    fuori = next((z for k, z in ZONE_CONF.items() if r["interfaccia"] in conf.get(k, "").split()), "")
+    dentro = _zona_rete(r["diventa"] if r["verso"] == "porta" else r["da"], conf)
+    return (fuori, dentro) if r["verso"] == "porta" else (dentro, fuori)
+
+
+def _zona_rete(testo, conf):
+    """La zona interna che contiene questo indirizzo o rete, anche seguito dalla porta."""
+    def rete(x):
+        try:
+            return ipaddress.ip_network(x, strict=False)
+        except ValueError:
+            return None
+    r = rete(testo) or rete(testo.rpartition(":")[0].strip("[]"))
+    for k, z in (("LANRANGE", "lan"), ("DMZRANGE", "dmz")):
+        for x in map(rete, conf.get(k, "").split()):
+            if r and x and r.version == x.version and r.subnet_of(x):
+                return z
+    return ""
+
+
 def schede(risposta):
     """Interfacce del firewall con la loro zona; anche quelle scritte in firewallo.conf che ora non ci sono."""
     zona_di = {}
@@ -311,6 +336,12 @@ def limiti_dos(dati):
          "limite": ci_sono[tipo, verso]["rate"] or proposto[0], "scorta": ci_sono[tipo, verso]["burst"] or proposto[1],
          "log": f"DOS_{tipo}_{verso}".upper()} for verso, proposto in (("src", per_origine), ("dst", per_destinazione))]}
         for tipo, (nome, spiega, per_origine, per_destinazione) in DOS.items()]
+
+
+def colpi_dos(dati):
+    """Chi ha superato i limiti, da "dos hits": il nome del limite, l'ora in secondi e il testo da cercare nei log."""
+    return [{**x, "nome": DOS[x["type"]][0], "breve": breve(x["address"]), "quando": datetime.fromisoformat(x["last"]).timestamp(),
+             "log": f"DOS_{x['type']}_{x['by']}".upper()} for x in dati["hits"] if x["type"] in DOS]
 
 
 # ---------- IPS ----------

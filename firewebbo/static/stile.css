@@ -69,6 +69,13 @@ td:first-child, th:first-child { padding-left: 16px; } td small { display: block
 .indirizzo { display: block; color: var(--spento); overflow-wrap: anywhere; } .taglia { overflow-wrap: anywhere; } .intero { white-space: nowrap; } .nome { min-width: 150px; }
 .zona { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; white-space: nowrap; } .zona::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--z); }
 .z-lan { --z: #4cb782; } .z-wan { --z: #e8656f; } .z-dmz { --z: #dba642; } .z-vpns { --z: #a58be8; } .z-fw { --z: #5b9df5; }
+/* righe di regole e NAT: dal colore della zona di origine a quello della destinazione, a metà i due si mescolano */
+.da-lan { --da: #4cb782; } .da-wan { --da: #e8656f; } .da-dmz { --da: #dba642; } .da-vpns { --da: #a58be8; } .da-fw { --da: #5b9df5; }
+.a-lan { --a: #4cb782; } .a-wan { --a: #e8656f; } .a-dmz { --a: #dba642; } .a-vpns { --a: #a58be8; } .a-fw { --a: #5b9df5; }
+tbody tr.sfuma { --q: 24%; background: linear-gradient(90deg, color-mix(in srgb, var(--da, var(--pannello)) var(--q), var(--pannello)), color-mix(in srgb, var(--a, var(--pannello)) var(--q), var(--pannello))); }
+/* un po' di spazio tra un gruppo di zone e l'altro; con i filtri i gruppi senza righe visibili non lo lasciano */
+table:has(> .gruppo) { background: var(--fondo); } :where(.gruppo tr) { background: var(--pannello); } .gruppo:has(tr:not([hidden])) ~ .gruppo:has(tr:not([hidden]))::before { content: ""; display: block; height: 12px; }
+tbody tr.sfuma:hover { --q: 34%; } tbody tr.sfuma:target > td { box-shadow: inset 0 1px var(--fuoco-chiaro), inset 0 -1px var(--fuoco-chiaro); } .sfuma .indirizzo, .sfuma .numero, .sfuma small, .sfuma .nota { color: #b8b8b8; }
 .stato { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--c); white-space: nowrap; }
 
 .ordine { display: flex; align-items: center; gap: 6px; min-height: 34px; } .ordine > span { min-width: 18px; } .ordine[draggable] { cursor: grab; } .ordine form { display: grid; } .ordine .quadro { padding: 0 3px; } .ordine .quadro:disabled { visibility: hidden; }

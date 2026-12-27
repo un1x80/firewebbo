@@ -830,5 +830,12 @@
  "Linea: {p1}": "Line: {p1}",
  "Linea: {p1}, altrimenti blocca": "Line: {p1}, otherwise block",
  "<a href=\"{p1}\">Regole firewall</a> che scelgono per sé, al posto della zona: {p2}.": "<a href=\"{p1}\">Firewall rules</a> that choose for themselves, instead of the zone: {p2}.",
- "<a href=\"{p1}\">Regole firewall</a> che scelgono la linea, e vengono prima di queste: {p2}.": "<a href=\"{p1}\">Firewall rules</a> that choose the line, and come before these: {p2}."
+ "<a href=\"{p1}\">Regole firewall</a> che scelgono la linea, e vengono prima di queste: {p2}.": "<a href=\"{p1}\">Firewall rules</a> that choose the line, and come before these: {p2}.",
+ "Chi ha superato i limiti": "Who exceeded the limits",
+ "Limite superato": "Limit exceeded",
+ "Righe nei log": "Log lines",
+ "Chi manda": "Sender",
+ "Chi riceve": "Recipient",
+ "Nessuno ha superato i limiti in questo periodo.": "Nobody exceeded the limits in this period.",
+ "Sono righe nei log, non pacchetti: per ogni limite se ne scrivono al massimo 10 al secondo, quindi in un attacco forte qualche indirizzo può mancare. Il totale dei pacchetti è nella colonna Scartati. Si vedono al massimo 200 indirizzi, prima quelli con più righe.": "These are log lines, not packets: at most 10 per second are written for each limit, so in a heavy attack some addresses may be missing. The total number of packets is in the Dropped column. At most 200 addresses are shown, those with the most lines first."
 }

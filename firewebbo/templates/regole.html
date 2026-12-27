@@ -10,9 +10,9 @@
   <div class="destra"><a class="bottone" id="nuova" href="{{ url_for('regola_nuova') }}">{{ _('Aggiungi regola') }}</a></div>
 </form>
 <section class="pannello"><div class="scorri"><table>
-  <thead><tr><th class="numero">N.</th><th>{{ _('Nome') }}</th><th>{{ _('Origine') }}</th><th>{{ _('Destinazione') }}</th><th>{{ _('Servizio') }}</th><th>{{ _('Azione') }}</th><th>{{ _('Traffico') }}</th><th>{{ _('Log') }}</th><th></th></tr></thead><tbody>
-  {% for r in righe %}
-  <tr data-gruppo="{{ r.zona }}/{{ r.catena }}" data-n="{{ r.n if r.tipo == 'rule' }}" id="r-{{ r.zona }}-{{ r.n or 'porte' }}" data-da="{{ r.zona_da }}" data-a="{{ r.zona_a }}" data-azione="{{ 'accept' if r.azione == 'accept' else ('blocca' if r.azione in AZIONI else '') }}" data-cerca="{{ r.nome }} {{ r.testo }} {{ r.zona }}">
+  <thead><tr><th class="numero">N.</th><th>{{ _('Nome') }}</th><th>{{ _('Origine') }}</th><th>{{ _('Destinazione') }}</th><th>{{ _('Servizio') }}</th><th>{{ _('Azione') }}</th><th>{{ _('Traffico') }}</th><th>{{ _('Log') }}</th><th></th></tr></thead><tbody class="gruppo">
+  {% for r in righe %}{% if not loop.first and r.zona != loop.previtem.zona %}</tbody><tbody class="gruppo">{% endif %}
+  <tr class="sfuma da-{{ r.zona_da }} a-{{ r.zona_a }}" data-gruppo="{{ r.zona }}/{{ r.catena }}" data-n="{{ r.n if r.tipo == 'rule' }}" id="r-{{ r.zona }}-{{ r.n or 'porte' }}" data-da="{{ r.zona_da }}" data-a="{{ r.zona_a }}" data-azione="{{ 'accept' if r.azione == 'accept' else ('blocca' if r.azione in AZIONI else '') }}" data-cerca="{{ r.nome }} {{ r.testo }} {{ r.zona }}">
     <td class="numero">{{ ordine(loop.index, r, url_for('sposta', zona=r.zona)) }}</td>
     <td class="taglia nome">{% if r.tipo == 'porte' %}{{ _('Porte aperte a tutti') }}{% elif r.tipo == 'rule' %}<b>{{ r.nome or _('Senza nome') }}</b>{% else %}{{ _('Riga scritta a mano') }}{% endif %}{% if r.altro %}<code class="indirizzo">{{ r.altro }}</code>{% endif %}</td>
     <td>{{ zona(r.zona_da) }}<span class="indirizzo mono{{ ' intero' if r.da|length < 22 and 'geo:' not in r.da }}">{{ luogo(r.da or '') }}{% if r.sorgente %}{{ _(', porta {p1}', p1=r.sorgente) }}{% endif %}</span></td>
@@ -27,7 +27,7 @@
       {% elif r.tipo == 'rule' and '$' not in r.testo %}{{ matita(url_for('regola_modifica', zona=r.zona, n=r.n)) }}{% else %}{{ matita(url_for('file', nome=r.zona), _('Modifica nel file')) }}{% endif %}
       {% if r.tipo == 'rule' %}{{ togli(url_for('togli', zona=r.zona), {'n': r.n, 'prima': r.testo}, _('Eliminare la regola «{p1}»?', p1=r.nome or _('senza nome'))) }}{% endif %}</td>
   </tr>{% endfor %}
-  <tr id="nessuna" hidden><td></td><td colspan="8" class="vuoto">{{ _('Nessuna regola con questi filtri: quello che non è elencato viene scartato.') }}</td></tr>
+  </tbody><tbody class="gruppo"><tr id="nessuna" hidden><td></td><td colspan="8" class="vuoto">{{ _('Nessuna regola con questi filtri: quello che non è elencato viene scartato.') }}</td></tr>
   <tr class="fissa"><td class="numero"></td><td>{{ _('Tutto il resto') }}</td><td>{{ _('Tutte le zone') }}</td><td>{{ _('Tutte le zone') }}</td><td>{{ _('Tutti') }}</td><td>{{ azione('drop') }}</td><td><a href="{{ url_for('log', filtro='_DROP') }}">{{ _('Vedi') }}</a></td><td>{{ _('Sì') }}</td><td></td></tr>
   </tbody></table></div></section>
 <p class="fondo nota"><span id="quante" class="intero">{{ _('{p1} regole', p1=(righe|length)) }}</span><span>{{ _("Tra le stesse due zone vince la prima regola che corrisponde: cambia l'ordine con le frecce o trascinando il numero. Le porte aperte a tutti vengono sempre dopo le regole. Traffico: connessioni accettate o pacchetti bloccati da quando le regole sono state caricate; Applica riparte da zero.") }}</span></p>
