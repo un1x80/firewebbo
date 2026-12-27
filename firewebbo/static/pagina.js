@@ -144,6 +144,17 @@ if (bottoneLog) {
   dice();
 }
 
+// IPS e linea internet nella regola: solo se accetta, e la linea solo da una rete interna verso internet
+const scelteRegola = document.querySelectorAll(".se-accetta");
+if (scelteRegola.length) {
+  const { azione, zona_da, zona_a } = scelteRegola[0].closest("form").elements;
+  const mostra = () => scelteRegola.forEach((s) => {
+    s.hidden = azione.value !== "accept" || (s.classList.contains("se-internet") && !(zona_a.value === "wan" && ["lan", "dmz", "vpns"].includes(zona_da.value)));
+  });
+  for (const x of [...azione, zona_da, zona_a]) x.addEventListener("change", mostra);
+  mostra();
+}
+
 // Paesi: i nomi al posto delle sigle, che così si trovano anche con la ricerca della tabella
 const nomi = new Intl.DisplayNames([document.documentElement.lang], { type: "region" });
 const nomePaese = (sigla) => { try { return nomi.of(sigla); } catch { return sigla; } };

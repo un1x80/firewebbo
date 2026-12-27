@@ -18,7 +18,7 @@
     <td>{{ zona(r.zona_da) }}<span class="indirizzo mono{{ ' intero' if r.da|length < 22 and 'geo:' not in r.da }}">{{ luogo(r.da or '') }}{% if r.sorgente %}{{ _(', porta {p1}', p1=r.sorgente) }}{% endif %}</span></td>
     <td>{{ zona(r.zona_a) }}<span class="indirizzo mono{{ ' intero' if r.a|length < 22 and 'geo:' not in r.a }}">{{ luogo(r.a or '') }}</span></td>
     <td class="mono">{% if r.tipo == 'porte' %}{% for p, porte in r.gruppi %}<div>{{ p }} {{ porte|join(', ') }}</div>{% endfor %}{% elif r.proto %}{{ r.proto }} {{ r.porta or _('tutte le porte') }}{% elif r.tipo == 'rule' and not r.altro %}{{ _('Tutti') }}{% else %}—{% endif %}</td>
-    <td>{{ azione(r.azione) }}</td>
+    <td>{{ azione(r.azione) }}{% if r.ips %}<small>{{ _('IPS: controlla') if r.ips == 'on' else _('IPS: non controllare') }}</small>{% endif %}{% if r.linea %}<small>{{ _('Linea: {p1}, altrimenti blocca', p1=r.linea) if r.solo else _('Linea: {p1}', p1=r.linea) }}</small>{% endif %}</td>
     <td>{% if r.tipo == 'porte' %}{% set conti = r.conta_porte|map(attribute=2)|reject('none')|list %}<a href="{{ url_for('regola_traffico', zona=r.zona) }}" title="{{ _('Connessioni accettate: vedi quali') }}">{{ conti|sum|migliaia if conti else _('Vedi') }}</a>
       {% elif r.tipo == 'rule' and r.attiva %}<a href="{{ url_for('regola_traffico', zona=r.zona, n=r.n) }}" title="{{ _('Connessioni accettate: vedi quali') if r.azione == 'accept' else _('Pacchetti: vedi quali') }}">{{ r.pacchetti|migliaia if r.pacchetti is not none else _('Vedi') }}</a>
       {% elif r.tipo == 'rule' %}<span class="nota" title="{{ _('Non è tra le regole caricate') }}">{{ _('Non attiva') }}</span>{% else %}—{% endif %}</td>

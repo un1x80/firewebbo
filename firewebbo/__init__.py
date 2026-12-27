@@ -257,6 +257,8 @@ def crea_app(cartella=None):
         return comando
 
     GEO = {"geo": ["geo"], "paesi": ["geo", "countries"]}
+    # Per scegliere IPS e linea dentro la regola: se questi JSON non hanno "rules" quel Firewallo non lo sa ancora fare
+    SCELTE_REGOLA = {**GEO, "ips": ["ips"], "sdwan": ["sdwan"], "profili": ["sdwan", "profile"]}
 
     def con_paesi(f, *lati):
         """Se per un lato si sono scelti dei paesi vanno al posto dell'indirizzo: geo:IT,FR oppure geo:!IT."""
@@ -310,7 +312,7 @@ def crea_app(cartella=None):
         da, a = request.args.get("da", "lan"), request.args.get("a", "wan")
         if f"{da}2{a}" not in ZONE_VALIDE:
             abort(404)
-        return render_template("regola.html", pagina="regole", d=leggi(GEO), da=da, a=a, cambio=None, semplice=True,
+        return render_template("regola.html", pagina="regole", d=leggi(SCELTE_REGOLA), da=da, a=a, cambio=None, semplice=True,
                                libera=request.args.get("come") == "testo", modulo=scritto_prima())
 
     @app.get("/regole/<zona>/<int:n>")
@@ -318,7 +320,7 @@ def crea_app(cartella=None):
     def regola_modifica(zona, n):
         if zona not in ZONE_VALIDE:
             abort(404)
-        d, scritto = leggi(GEO, list=["list", zona]), scritto_prima(str(n))
+        d, scritto = leggi(SCELTE_REGOLA, list=["list", zona]), scritto_prima(str(n))
         r = next((r for r in d["zone"].get(zona, {"regole": []})["regole"] if r["n"] == n and r["tipo"] == "rule"), None)
         if r is None:
             if d["stato"]:
@@ -375,14 +377,19 @@ def crea_app(cartella=None):
     @serve_firewall
     def aggiungi(zona=None):
         zona = zona_scelta(zona)
-        f = campi("proto", "porta", "da", "a", "sorgente", "nome", "azione", "log", "n", "cima")
+        f = campi("proto", "porta", "da", "a", "sorgente", "nome", "azione", "log", "n", "cima", "ips", "linea", "solo")
         if not con_paesi(f, "da", "a"):
             return riapri_regola(zona, f)
         comando = [f["proto"], f["porta"] or "any"]
         con_parole(comando, f, ("from", "da"), ("to", "a"), ("sport", "sorgente"), ("comment", "nome"))
         if f["log"]:
             comando.append("log")
-        comando.append(f["azione"] if f["azione"] in regole.AZIONI else "accept")
+        azione = f["azione"] if f["azione"] in regole.AZIONI else "accept"
+        if azione == "accept":
+            con_parole(comando, f, ("ips", "ips"))
+            if f["linea"] and regole.sceglie_linea(zona):
+                comando += ["sdwan", f["linea"]] + (["only"] if f["solo"] else [])
+        comando.append(azione)
         return scrivi_regola(zona, f, comando)
 
     def riapri_regola(zona, f):

@@ -814,5 +814,21 @@
  "La più affidabile": "Most reliable",
  "Quella che perde meno pacchetti.": "The one that loses the fewest packets.",
  "Tutte insieme": "All together",
- "Divide le connessioni tra le linee, in base al peso.": "Splits connections among the lines, according to weight."
+ "Divide le connessioni tra le linee, in base al peso.": "Splits connections among the lines, according to weight.",
+ "Controllo degli attacchi": "Attack inspection",
+ "Come la zona": "Same as the zone",
+ "Controlla": "Inspect",
+ "Non controllare": "Do not inspect",
+ "Ora l'IPS è spento: la scelta conta quando lo accendi in <a href=\"{p1}\">IPS</a>.": "The IPS is off now: this choice counts when you turn it on in <a href=\"{p1}\">IPS</a>.",
+ "Vale al posto della scelta fatta per la zona in <a href=\"{p1}\">IPS</a>. Il traffico compreso in una regola di Blocco siti e app viene letto lo stesso.": "It replaces the choice made for the zone in <a href=\"{p1}\">IPS</a>. Traffic covered by a site and app rule is still inspected.",
+ "Linea internet": "Internet line",
+ "Ora SD-WAN è spento: la scelta conta quando lo accendi in <a href=\"{p1}\">SD-WAN</a>.": "SD-WAN is off now: this choice counts when you turn it on in <a href=\"{p1}\">SD-WAN</a>.",
+ "Viene prima delle regole di traffico di SD-WAN. Solo IPv4: il traffico IPv6 usa la strada normale.": "It comes before the SD-WAN traffic rules. IPv4 only: IPv6 traffic takes the normal route.",
+ "Per scegliere da dove esce questo traffico aggiungi prima le tue linee in <a href=\"{p1}\">SD-WAN</a>.": "To choose where this traffic goes out, first add your lines in <a href=\"{p1}\">SD-WAN</a>.",
+ "IPS: controlla": "IPS: inspect",
+ "IPS: non controllare": "IPS: do not inspect",
+ "Linea: {p1}": "Line: {p1}",
+ "Linea: {p1}, altrimenti blocca": "Line: {p1}, otherwise block",
+ "<a href=\"{p1}\">Regole firewall</a> che scelgono per sé, al posto della zona: {p2}.": "<a href=\"{p1}\">Firewall rules</a> that choose for themselves, instead of the zone: {p2}.",
+ "<a href=\"{p1}\">Regole firewall</a> che scelgono la linea, e vengono prima di queste: {p2}.": "<a href=\"{p1}\">Firewall rules</a> that choose the line, and come before these: {p2}."
 }

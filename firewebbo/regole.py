@@ -30,7 +30,8 @@ def separa(zona):
 def leggi(regola):
     testo = uguaglia_paesi(regola["text"])
     r = {"n": regola["n"], "testo": regola["text"], "tipo": regola["type"], "catena": regola.get("chain", ""), "da": "", "a": "", "proto": "", "porta": "",
-         "sorgente": "", "azione": "", "nome": "", "log": False, "altro": "", "scritto_da": "", "scritto_a": "", "prefisso": ""}
+         "sorgente": "", "azione": "", "nome": "", "log": False, "altro": "", "scritto_da": "", "scritto_a": "", "prefisso": "",
+         "ips": "", "linea": "", "solo": False}
     if regola["type"] != "rule":
         r["altro"] = testo
         return r
@@ -50,6 +51,13 @@ def leggi(regola):
         r["prefisso"] = m[1]
         # Il vecchio Add Rule metteva il nome solo nel log: "lan2wan: nome"
         r["nome"] = r["nome"] or re.sub(r"^\w+ ?: ?", "", m[1]).strip()
+    # Scelte della regola: nei file "ips on" e "sdwan riserva only". Tra le regole caricate resta solo il segno dell'IPS
+    if m := prendi(r"(?:^|(?<=\s))ips (on|off)(?=\s)"):
+        r["ips"] = m[1]
+    elif m := prendi(r"\bct mark set ct mark (?:\||or) 0x([12])0000000\b"):
+        r["ips"] = "on" if m[1] == "2" else "off"
+    if m := prendi(r"(?:^|(?<=\s))sdwan ([a-zA-Z][a-zA-Z0-9_-]{0,14})( only)?(?=\s)"):
+        r["linea"], r["solo"] = m[1], bool(m[2])
     for campo, chiave in (("saddr", "da"), ("daddr", "a")):
         if m := prendi(rf"\bip6? {campo} ((?:!= ?)?(?:\{{[^}}]*\}}|\S+))"):
             r[chiave] = "" if m[1] in OVUNQUE else m[1]
@@ -72,6 +80,11 @@ def paesi(valore):
     return elenco.startswith("!"), [c for c in elenco.lstrip("!").split(",") if c]
 
 
+def sceglie_linea(zona):
+    """La linea internet si sceglie solo per quello che va da una rete interna a internet."""
+    return zona in ("lan2wan", "dmz2wan", "vpns2wan")
+
+
 PAESI = re.compile(r"geo:!?[A-Z]{2}(,[A-Z]{2}){0,19}")
 INDIRIZZO = re.compile(r"[0-9a-fA-F.:]+(/\d+)?|" + PAESI.pattern)
 PORTA = re.compile(r"\d+(-\d+)?")
@@ -90,7 +103,7 @@ def modulo(r):
         return None
     # Gli indirizzi come sono scritti: 0.0.0.0/0 vale solo per IPv4, un campo vuoto anche per IPv6
     return {"nome": r["nome"], "azione": r["azione"], "proto": r["proto"].lower(), "porta": r["porta"] or "any",
-            "da": r["scritto_da"], "a": r["scritto_a"], "sorgente": r["sorgente"], "log": r["log"]}
+            "da": r["scritto_da"], "a": r["scritto_a"], "sorgente": r["sorgente"], "log": r["log"], "ips": r["ips"], "linea": r["linea"], "solo": r["solo"]}
 
 
 def modulo_nat(r):

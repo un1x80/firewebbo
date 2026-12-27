@@ -7,7 +7,7 @@
 {% elif not i.updated %}<p class="avviso medio">{{ _h('Mancano le firme degli attacchi: per cominciare premi <b>Scarica le firme</b>.') }}</p>
 {% elif i.mode != 'off' and i.state in ('activating', 'reloading', 'deactivating') %}<p class="avviso medio">{{ _('Suricata sta caricando le firme, ci vuole circa un minuto. Intanto il traffico passa senza controllo: ricarica la pagina tra poco.') }}</p>
 {% elif i.mode != 'off' and i.state != 'active' %}<p class="avviso male">{{ _('Suricata è fermo: il traffico passa senza controllo.') }}</p>{% endif %}
-{% if i.mode != 'off' and not i.zones %}<p class="avviso medio">{{ _("Nessuna zona scelta: l'IPS non sta controllando niente.") }}</p>{% endif %}
+{% if i.mode != 'off' and not i.zones and not i.rules %}<p class="avviso medio">{{ _("Nessuna zona scelta: l'IPS non sta controllando niente.") }}</p>{% endif %}
 <div class="griglia">
 <section class="pannello largo8"><header><h2>{{ _('Cosa fare con gli attacchi') }}</h2><span class="nota">{{ _('Uguale per tutte le zone') }}</span></header>
   <form class="dentro" method="post" action="{{ url_for('ips_azione', azione='modo') }}">{{ csrf_campo() }}
@@ -29,6 +29,7 @@
   {% for da in ZONE %}<tr><td>{{ nome_zona(da) }}</td>{% for a in ZONE %}{% set z = da ~ '2' ~ a %}<td>{% if z != 'fw2fw' %}<input type="checkbox" name="zona" value="{{ z }}" aria-label="{{ _('Da {p1} verso {p2}', p1=NOMI[da], p2=NOMI[a]) }}"{% if z in i.zones %} checked{% endif %}>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
   <div class="dentro"><p class="nota">{{ _('Si controlla solo quello che le regole lasciano già passare, risposte comprese. Nelle connessioni cifrate si vede il nome del sito, non il contenuto. Per cominciare: da WAN verso DMZ e Firewall, e da LAN verso WAN.') }}</p>
     <p class="nota">{{ _h('<b>Attenzione a LAN verso Firewall:</b> in modo Blocca un falso allarme può chiuderti fuori dal firewall, Firewebbo compreso.') }}</p>
+    {% if i.rules %}<p class="nota">{{ _h('<a href="{p1}">Regole firewall</a> che scelgono per sé, al posto della zona: {p2}.', p1=url_for('regole_inizio'), p2=i.rules) }}</p>{% endif %}
     <div><button>{{ _('Salva le zone') }}</button></div></div></form></section>
 </div>
 

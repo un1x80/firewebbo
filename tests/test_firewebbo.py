@@ -89,6 +89,21 @@ table ip nat {
 }""")["wan2fw"]["regole"]
         self.assertEqual([(x["attiva"], x["pacchetti"]) for x in r], [(True, 7), (True, 1), (True, 4), (False, None)])
 
+    def test_ips_e_linea(self):
+        r = self.leggi('ip saddr 10.0.0.5 tcp dport 443 ips on sdwan riserva only log prefix "lan2wan : a " counter accept comment "ips off sdwan x a"')
+        self.assertEqual((r["ips"], r["linea"], r["solo"], r["nome"], r["altro"]), ("on", "riserva", True, "ips off sdwan x a", ""))
+        self.assertEqual([regole.modulo(r)[k] for k in ("ips", "linea", "solo")], ["on", "riserva", True])
+        z = {"lan2wan": regole.zona({"zone": "lan2wan", "tcp": [], "udp": [], "rules": [
+            {"n": n, "type": "rule", "chain": "lan2wan", "text": x} for n, x in enumerate(("tcp dport 1 ips on sdwan a counter accept", "tcp dport 2 ips off counter accept", "tcp dport 3 sdwan a only accept"), 1)]})}
+        r = regole.conta(z, """table inet filter {
+\tchain lan2wan {
+\t\ttcp dport 1 counter packets 5 bytes 1 ct mark set ct mark | 0x20000000 accept
+\t\ttcp dport 2 counter packets 6 bytes 1 ct mark set ct mark | 0x10000000 accept
+\t\ttcp dport 3 accept
+\t}
+}""")["lan2wan"]["regole"]
+        self.assertEqual([(x["attiva"], x["pacchetti"]) for x in r], [(True, 5), (True, 6), (True, None)])
+
     def test_log_della_regola_giusta(self):
         v = regole.voce_log("2026-12-24T10:00:00 fw kernel: lan2wan : IN=a OUT=b SRC=10.0.0.9 DST=8.8.8.8 PROTO=TCP SPT=1 DPT=443")
         for testo, si in (("ip saddr 10.0.0.0/24 tcp dport 443 accept", True), ("tcp dport { 80, https } accept", True), ("tcp dport 400-500 drop", True),
@@ -752,6 +767,57 @@ class Pagine(unittest.TestCase):
         self.manda("/rete", zona_ens22="")
         self.assertNotIn("SDWAN", self.applica())
         self.assertIn("Regola SD-WAN aggiunta", self.pagina("/registro"))
+
+    def test_ips_e_linea_nella_regola(self):
+        sa = (self.d / "usr/share/firewallo/lib/rule.lib").exists()
+        p = self.pagina("/regole/nuova")
+        self.assertEqual('name="ips"' in p, sa)
+        if not sa:
+            self.assertNotIn("Linea internet", p)
+            return
+        def ultima(zona):
+            return [r for r in self.file(zona).splitlines() if r.startswith("$NFT")][-1]
+        def togli(zona):
+            for n, prima in reversed(re.findall(r'<input type="hidden" name="n" value="(\d+)"><input type="hidden" name="prima" value="([^"]*443[13][^"]*)"', self.pagina(f"/regole?da={zona}"))):
+                self.manda(f"/regole/{zona}/togli", n=n, prima=html.unescape(prima))
+        self.assertNotIn('name="linea"', p)                          # nessuna linea: si dice dove aggiungerle
+        self.assertIn("aggiungi prima le tue linee", p)
+        self.assertIn("IPS è spento", p)
+        linee = self.d / "etc/firewallo/route/lines"
+        profili = self.d / "etc/firewallo/route/profiles"
+        vecchie, vecchi = linee.read_text(), profili.read_text()
+        linee.write_text(vecchie + "fibra ens19 via 198.51.100.1\n")
+        profili.write_text(vecchi + "voce first fibra\n")
+        nuova = {"zona_da": "lan", "zona_a": "wan", "proto": "tcp", "porta": "4431"}
+        p = self.manda("/regole/aggiungi", **nuova, nome="scelte", ips="on", linea="voce", solo="1", azione="accept").get_data(as_text=True)
+        self.assertIn("IPS: controlla", p)
+        self.assertIn("Linea: voce, altrimenti blocca", p)
+        self.assertIn('tcp dport 4431 ips on sdwan voce only counter accept', ultima("lan2wan"))
+        n = max(map(int, re.findall(r'id="r-lan2wan-(\d+)"', p)))
+        p = self.pagina(f"/regole/lan2wan/{n}")
+        for x in ('value="on" selected', "<option selected>voce</option>", 'name="solo" value="1" checked', "SD-WAN è spento"):
+            self.assertIn(x, p)
+        prima = html.unescape(re.search(r'name="prima" value="([^"]*)"', p)[1])
+        # Il firewall protegge la linea usata; una scelta sbagliata si rifiuta e il modulo resta compilato
+        self.assertIn("4431", self.manda("/sdwan/profilo/togli", n="1", prima="voce first fibra:1").get_data(as_text=True))
+        p = self.manda("/regole/aggiungi", **nuova, linea="boh", azione="accept").get_data(as_text=True)
+        self.assertIn('class="avviso male"', p)
+        self.assertIn("<option selected>boh</option>", p)
+        # Una regola che blocca, o verso una rete interna, non porta con sé scelte che non valgono
+        self.manda("/regole/lan2wan/aggiungi", **nuova, n=str(n), prima=prima, ips="off", linea="fibra", azione="drop")
+        self.assertIn('tcp dport 4431 counter drop"', ultima("lan2wan"))
+        self.manda("/regole/aggiungi", zona_da="wan", zona_a="dmz", proto="tcp", porta="4433", ips="off", linea="fibra", azione="accept")
+        self.assertIn('tcp dport 4433 ips off counter accept"', ultima("wan2dmz"))
+        self.assertIn("4433", self.applica())
+        self.assertNotIn("Non attiva", re.search(r'<tr[^>]*data-cerca="[^"]*4433.*?</tr>', self.pagina("/regole"), re.S)[0])
+        self.manda("/lingua", lingua="en")
+        self.assertIn("IPS: do not inspect", self.pagina("/regole"))
+        self.manda("/lingua", lingua="it")
+        linee.write_text(vecchie)
+        profili.write_text(vecchi)
+        togli("lan2wan")
+        togli("wan2dmz")
+        self.assertNotIn("443", "".join(re.findall(r"dport (443[13])", self.file("lan2wan") + self.file("wan2dmz"))))
 
     def test_paesi(self):
         p = self.pagina("/geo")
