@@ -972,9 +972,6 @@
  "attiva il secondo fattore": "activate the second factor",
  "Quattro parole a caso vanno benissimo, e si ricordano.": "Four random words are just fine, and easy to remember.",
  "Con il secondo fattore ne bastano 10.": "With the second factor 10 are enough.",
- "Tutto": "Everything",
- "Solo le modifiche": "Changes only",
- "Solo gli accessi": "Sign-ins only",
  "con la password": "with the password",
  "Uscito": "Signed out",
  "Accesso rifiutato": "Sign-in refused",
@@ -988,5 +985,8 @@
  "con un codice di recupero": "with a recovery code",
  "Senza secondo fattore la password deve avere almeno {n} caratteri: prima cambiala.": "Without the second factor the password must have at least {n} characters: change it first.",
  "La password deve avere almeno {n} caratteri.": "The password must have at least {n} characters.",
- "Questa password è troppo facile da indovinare: scegline una meno comune, per esempio quattro parole a caso.": "This password is too easy to guess: choose a less common one, for example four random words."
+ "Questa password è troppo facile da indovinare: scegline una meno comune, per esempio quattro parole a caso.": "This password is too easy to guess: choose a less common one, for example four random words.",
+ "Solo {p1}": "Only {p1}",
+ "Tutti i firewall": "All firewalls",
+ "Accessi e utenti": "Sign-ins and users"
 }

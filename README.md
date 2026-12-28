@@ -60,7 +60,7 @@ senza fare niente, e comunque dopo 12 ore; in **Account** ognuno vede i suoi e l
 
 **Password:** almeno 15 caratteri, 10 con il secondo fattore, e non tra le più comuni (l'elenco è in `firewebbo/comuni.txt`: nessuna password esce
 da questo PC). Chi ne ha una più debole la cambia al prossimo accesso, oppure attiva il secondo fattore. Accessi riusciti e rifiutati, con
-l'indirizzo, sono in **Log e rapporti → Operazioni**.
+l'indirizzo, sono in **Log e rapporti → Operazioni → Accessi e utenti**.
 
 **Secondo fattore:** in **Account → Secondo fattore** si collega un'app per i codici (Aegis, Google Authenticator, ...). Per entrare servono
 password e codice; dieci codici di recupero valgono una volta ciascuno, se si perde il telefono. In **Utenti** un amministratore lo rende

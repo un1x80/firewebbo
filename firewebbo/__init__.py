@@ -26,7 +26,6 @@ SECONDI_PROVA = 60
 ATTESA_LUNGA = 240  # Suricata riprova tutte le firme: con l'IPS acceso ci mette anche più di un minuto
 PERIODI_IPS = {k: v for k, v in regole.PERIODI.items() if k != "1m"}      # Suricata: avvisi e siti bloccati
 MASSIMO = 64 * 1024  # file modificabili e backup: viaggiano come argomento di un comando
-ACCESSI = ("Entrato", "Uscito", "Accesso rifiutato")      # voci del registro
 ATTESA_CODICE = 300  # secondi per scrivere il codice dopo la password
 PASSWORD_FINTA = generate_password_hash(secrets.token_hex())
 
@@ -1284,11 +1283,15 @@ def crea_app(cartella=None):
     # ---------- registro ----------
     @app.get("/registro")
     def registro():
-        """Le modifiche e gli accessi, insieme o separati. Gli accessi, con gli indirizzi, solo agli amministratori."""
-        quali = request.args.get("quali", "") if puo("utenti") else "modifiche"
-        filtro = {"modifiche": f"WHERE azione NOT IN {ACCESSI}", "accessi": f"WHERE azione IN {ACCESSI}"}.get(quali, "")
-        return render_template("registro.html", pagina="registro", quali=quali if filtro else "",
-                               voci=db.righe(f"SELECT * FROM registro {filtro} ORDER BY id DESC LIMIT 200"))
+        """Le operazioni sul firewall scelto, su tutti, oppure accessi e utenti, che non sono di nessun firewall: quelli solo agli amministratori."""
+        fw, quali = attuale(), request.args.get("quali", "")
+        if quali == "accessi" and puo("utenti"):
+            voci = db.righe("SELECT * FROM registro WHERE firewall='' ORDER BY id DESC LIMIT 200")
+        elif quali == "tutti" or not fw:
+            quali, voci = "tutti", db.righe("SELECT * FROM registro WHERE firewall<>'' ORDER BY id DESC LIMIT 200")
+        else:
+            quali, voci = "", db.righe("SELECT * FROM registro WHERE firewall=? ORDER BY id DESC LIMIT 200", fw["nome"])
+        return render_template("registro.html", pagina="registro", quali=quali, voci=voci)
 
     # ---------- firewall collegati ----------
     @app.get("/firewall")

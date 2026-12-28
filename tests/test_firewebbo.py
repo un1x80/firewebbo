@@ -459,7 +459,7 @@ class Pagine(unittest.TestCase):
         with self.app.app_context():
             n = db.riga("SELECT id FROM utenti WHERE nome='gio'")["id"]
         self.addCleanup(self.via, n)
-        self.assertNotIn(provvisoria, self.pagina("/utenti") + self.pagina("/registro"))
+        self.assertNotIn(provvisoria, self.pagina("/utenti") + self.pagina("/registro?quali=accessi"))
         self.assertIn("già un utente", self.manda("/utenti/crea", nome="gio", ruolo="lettura").get_data(as_text=True))
         for nome, ruolo in (("", "lettura"), ("a b", "lettura"), ("x" * 41, "lettura"), ("<b>", "lettura"), ("ivo", "capo")):
             self.assertIn("Servono un ruolo", self.manda("/utenti/crea", nome=nome, ruolo=ruolo).get_data(as_text=True))
@@ -492,7 +492,7 @@ class Pagine(unittest.TestCase):
         self.assertEqual(c.get("/").status_code, 200)
         self.manda(f"/utenti/{n}/elimina")
         self.assertEqual(c.get("/").headers["Location"], "/entra")
-        self.assertIn("Utente eliminato", self.pagina("/registro"))
+        self.assertIn("Utente eliminato", self.pagina("/registro?quali=accessi"))
 
     def test_resta_sempre_un_amministratore(self):
         with self.app.app_context():
@@ -626,9 +626,8 @@ class Pagine(unittest.TestCase):
                                 ("lia", "Accesso rifiutato", "password giusta, codice sbagliato", 0), ("lia", "Entrato", "con un codice di recupero", 1)])
         p = self.pagina("/registro?quali=accessi")
         self.assertIn("192.0.2.77", p)
-        self.assertNotIn("per-sbaglio", self.pagina("/registro"))
-        self.assertNotIn("Utente creato", p)
-        self.assertNotIn("Accesso rifiutato</td>", self.pagina("/registro?quali=modifiche"))
+        self.assertNotIn("per-sbaglio", p)
+        self.assertNotIn("Accesso rifiutato</td>", self.pagina("/registro") + self.pagina("/registro?quali=tutti"))
         c.get("/account")
         for dove in ("/registro", "/registro?quali=accessi"):                                 # solo gli amministratori
             self.assertNotIn("192.0.2.77", c.get(dove).get_data(as_text=True))
@@ -663,6 +662,24 @@ class Pagine(unittest.TestCase):
                 trovati.append(c.post("/entra", base_url=base, headers={"X-Forwarded-For": da},
                                       data={"csrf": re.search(r'name="csrf" value="(\w+)"', p)[1], "nome": "ada", "password": "x"}).status_code)
             self.assertEqual(trovati, esiti)
+
+    def test_operazioni_del_firewall_scelto(self):
+        with self.app.app_context():
+            n = db.scrivi("INSERT INTO firewall (nome, host) VALUES ('Zeta', '192.0.2.200')")
+            db.registra("ada", "Zeta", "Regole applicate", "su-zeta")
+            db.registra("ada", "Prova", "Regole applicate", "su-prova")
+        self.addCleanup(self.con_db_scrivi, "DELETE FROM firewall WHERE id=?", n)
+        trova = lambda dove: [x in self.pagina(dove) for x in ("su-prova", "su-zeta")]
+        self.assertEqual(trova("/registro"), [True, False])
+        self.assertEqual(trova("/registro?quali=tutti"), [True, True])
+        self.assertEqual(trova("/registro?quali=accessi"), [False, False])
+        with self.c.session_transaction() as s:
+            s["firewall"] = n
+        self.assertEqual(trova("/registro"), [False, True])
+
+    def con_db_scrivi(self, sql, *valori):
+        with self.app.app_context():
+            db.scrivi(sql, *valori)
 
     # ---------- secondo fattore ----------
     def adesso_vale(self, segreto, scarto=0):
