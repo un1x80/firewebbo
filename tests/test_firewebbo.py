@@ -1,22 +1,25 @@
 """Prove di Firewebbo contro un Firewallo 27 vero in una rete isolata (demo/prepara.sh)."""
 import json
 import base64
+import getpass
 import html
 import io
 import os
 import re
 import shlex
+import socket
 import sqlite3
 import subprocess
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
 import firewebbo
 from firewebbo import db, lingua, regole, utenti
-from firewebbo.firewall import HOST, ErroreFirewall, Firewall, NonRaggiungibile
+from firewebbo.firewall import HOST, ErroreFirewall, Firewall, NonRaggiungibile, crea_chiave
 from werkzeug.security import generate_password_hash
 
 RADICE = Path(__file__).resolve().parent.parent
@@ -161,6 +164,107 @@ class BloccoDaBlueView(unittest.TestCase):
         p = regole.proposta_blocco({"what": "ip", "remote": "2001:db8::1"})                       # catena sconosciuta
         self.assertEqual([x["zona"] for x in regole.scelte_blocco(p, tutte)], ["wan2fw", "wan2lan", "lan2wan"])
         self.assertTrue(regole.scelte_blocco(p, tutte)[0]["modulo"]["testo"].startswith("ip6 saddr"))
+
+
+@unittest.skipUnless(Path("/usr/sbin/sshd").exists(), "manca sshd")
+class UnaConnessione(unittest.TestCase):
+    """Con un sshd vero, su questo PC e senza root: quante connessioni si aprono."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        self.d = Path(tmp.name)
+        crea_chiave(self.d)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.d / "host")], check=True)
+        (self.d / "comando").write_text('#!/bin/sh\ncase "$SSH_ORIGINAL_COMMAND" in lento) sleep 1 ;; esac\necho \'{"ok":true}\'\n')
+        (self.d / "comando").chmod(0o700)
+        (self.d / "chiavi").write_text(f'restrict,command="{self.d}/comando" ' + (self.d / "id_ed25519.pub").read_text())
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            self.porta = s.getsockname()[1]
+        self.avvia()
+        self.addCleanup(lambda: (self.f.chiudi(), self.sshd.terminate(), self.sshd.wait()))
+        for cosa, valore in (("UTENTE", getpass.getuser()), ("APERTA", 3)):
+            p = mock.patch(f"firewebbo.firewall.{cosa}", valore)
+            p.start()
+            self.addCleanup(p.stop)
+        self.f = Firewall("127.0.0.1", self.porta, self.d)
+
+    def avvia(self):
+        self.sshd = subprocess.Popen(["/usr/sbin/sshd", "-D", "-f", "/dev/null", "-E", str(self.d / "log"), "-p", str(self.porta), "-h", str(self.d / "host"),
+                                      *(x for o in ("ListenAddress=127.0.0.1", "UsePAM=no", "StrictModes=no", "PidFile=none", "MaxSessions=3", "LogLevel=VERBOSE",
+                                                    f"AuthorizedKeysFile={self.d}/chiavi") for x in ("-o", o))], stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            with socket.socket() as s:
+                if s.connect_ex(("127.0.0.1", self.porta)) == 0:
+                    return
+            time.sleep(0.1)
+
+    def connessioni(self):
+        return (self.d / "log").read_text().count("Accepted publickey")
+
+    def insieme(self, *comandi):
+        """Ognuno con il suo Firewall, come processi diversi."""
+        with ThreadPoolExecutor(len(comandi)) as t:
+            return list(t.map(lambda c: Firewall("127.0.0.1", self.porta, self.d).esegui(c), comandi))
+
+    def test_una_per_tutti_i_comandi(self):
+        self.assertEqual(self.insieme("a", "b", "c"), [{"ok": True}] * 3)
+        for _ in range(5):
+            self.f.esegui("status")
+        self.assertEqual(self.connessioni(), 1)
+        self.f.esegui("confirm")                                # la prova che si entra ancora
+        self.assertEqual(self.connessioni(), 2)
+        self.f.esegui("apply", "60")
+        self.assertEqual(self.connessioni(), 2)
+        self.f.esegui("status")                                 # dopo Applica: nuova
+        self.f.esegui("status")
+        self.assertEqual(self.connessioni(), 3)
+
+    def test_applica_non_ferma_le_letture_in_corso(self):
+        self.f.esegui("status")
+        with ThreadPoolExecutor(1) as t:
+            lento = t.submit(self.f.esegui, "lento")
+            time.sleep(0.3)
+            self.f.esegui("apply", "60")
+            self.assertEqual(lento.result(), {"ok": True})
+
+    def test_piu_comandi_di_quanti_ne_accetta_una_connessione(self):
+        self.assertEqual(self.insieme(*["lento"] * 6), [{"ok": True}] * 6)      # MaxSessions=3: gli altri si collegano da soli
+
+    def test_connessione_caduta(self):
+        self.f.esegui("status")
+        pid = int(re.search(r"pid=(\d+)", subprocess.run(self.f.ssh("-O", "check", presa=self.f.presa), capture_output=True, text=True).stderr)[1])
+        os.kill(pid, 9)
+        self.assertEqual(self.f.esegui("status"), {"ok": True})
+        self.assertEqual(self.connessioni(), 2)
+
+    def test_spento_e_poi_acceso(self):
+        self.sshd.terminate()
+        self.sshd.wait()
+        with self.assertRaisesRegex(NonRaggiungibile, "SSH rifiutato"):
+            self.insieme("a", "b", "c")
+        self.avvia()
+        self.assertEqual(self.f.esegui("status"), {"ok": True})
+
+    def test_si_chiude_da_sola(self):
+        """Dopo Applica la vecchia, e senza comandi per un po' anche l'altra: non ne restano in giro."""
+        vive = lambda: subprocess.run(["pgrep", "-f", f"^ssh.*{self.d}/ssh-"], capture_output=True, text=True).stdout.split()
+        self.f.esegui("status")
+        self.f.esegui("apply", "60")
+        self.f.esegui("status")
+        self.assertEqual(len(vive()), 1)                         # quella di prima di Applica è già chiusa
+        for _ in range(100):
+            if not vive():
+                break
+            time.sleep(0.1)
+        self.assertEqual(vive(), [])
+        self.assertEqual(self.f.esegui("status"), {"ok": True})
+
+    def test_percorso_troppo_lungo(self):
+        self.f.presa = self.d / ("x" * 90)
+        self.f.esegui("status")
+        self.f.esegui("status")
+        self.assertEqual(self.connessioni(), 2)                 # senza condividere, ma funziona
 
 
 class Pagine(unittest.TestCase):

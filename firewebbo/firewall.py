@@ -1,20 +1,25 @@
 """Collegamento al firewall: esegue firewallo-ctl via SSH e ne legge la risposta JSON.
 
 Sul firewall la chiave può lanciare solo firewallo-ctl (vedi riga_autorizzazione): da qui partono solo gli argomenti.
-Ogni comando apre una connessione nuova, apposta: se "confirm" passasse da una connessione già aperta,
-confermerebbe anche regole che non lasciano più entrare nessuno.
+I comandi passano tutti da una connessione sola per firewall, che si chiude dopo due minuti senza comandi.
+Tranne "confirm": da una connessione già aperta confermerebbe anche regole che non lasciano più entrare nessuno.
 """
+import fcntl
+import hashlib
 import http.client
 import json
 import re
 import shlex
 import socket
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
 from .lingua import N
 
+UTENTE = "root"
+APERTA = 120                             # secondi: quanto resta aperta la connessione senza comandi
 HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.:-]{0,252}")
 
 
@@ -29,22 +34,72 @@ class NonRaggiungibile(ErroreFirewall):
 class Firewall:
     def __init__(self, host, porta, cartella):
         self.host, self.porta, self.cartella = host, porta, Path(cartella)
+        # Punto d'incontro dei processi di Firewebbo: chi lo trova usa la connessione già aperta
+        self.presa = self.cartella / ("ssh-" + hashlib.sha256(f"{UTENTE}@{host}:{porta}".encode()).hexdigest()[:12])
+
+    def ssh(self, *opzioni, presa=None):
+        return ["ssh", "-T", "-i", str(self.cartella / "id_ed25519"), "-p", str(self.porta),
+                "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=5",
+                "-o", f"ControlPath={presa or 'none'}",
+                # La prima volta impara l'impronta del firewall, poi rifiuta se cambia
+                "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.cartella / 'known_hosts'}",
+                *opzioni, "--", f"{UTENTE}@{self.host}"]
+
+    def aperta(self):
+        return subprocess.run(self.ssh("-O", "check", presa=self.presa), capture_output=True, timeout=5).returncode == 0
+
+    def apri(self):
+        """Apre la connessione condivisa, se non c'è già. Restituisce la presa da usare, None se qui non si può condividere."""
+        if len(str(self.presa)) > 85:                  # un socket ha un percorso di al massimo 108 caratteri, e ssh ne aggiunge
+            return None
+        if self.aperta():
+            return self.presa
+        arrivo, guasto = time.time(), self.presa.with_suffix(".errore")
+        with open(self.presa.with_suffix(".lock"), "a") as chi_apre:
+            fcntl.flock(chi_apre, fcntl.LOCK_EX)       # uno la apre, gli altri aspettano e usano la sua
+            if self.aperta():
+                return self.presa
+            # Chi aspettava mentre un altro ha già provato e non ci è riuscito non riprova: sarebbero 5 secondi a testa
+            if guasto.exists() and guasto.stat().st_mtime >= arrivo:
+                raise NonRaggiungibile(guasto.read_text())
+            # Rimasta da una connessione morta: con la presa occupata ssh ne aprirebbe una isolata, che non si chiude più
+            self.presa.unlink(missing_ok=True)
+            # Gli errori in un file: la connessione resta in sottofondo, e un tubo non si chiuderebbe mai
+            with tempfile.TemporaryFile("w+") as errori:
+                try:
+                    esito = subprocess.run(self.ssh("-f", "-N", "-o", "ControlMaster=yes", "-o", f"ControlPersist={APERTA}",
+                                                    "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", presa=self.presa),
+                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=errori, timeout=15).returncode
+                except subprocess.TimeoutExpired:
+                    esito, motivo = 255, N("Il firewall non ha risposto in tempo.")
+                else:
+                    errori.seek(0)
+                    motivo = errori.read()
+                    if esito and re.search("unix_listener|muxserver|ControlPath|ControlSocket", motivo):
+                        return None                    # disco che non accetta i socket: ogni comando si collega da solo
+                    motivo = spiega(motivo)
+            if esito:
+                guasto.write_text(motivo)
+                raise NonRaggiungibile(motivo)
+            return self.presa
+
+    def chiudi(self):
+        """I prossimi comandi aprono una connessione nuova; la vecchia si chiude quando finiscono quelli in corso."""
+        subprocess.run(self.ssh("-O", "stop", presa=self.presa), capture_output=True, timeout=5)
 
     def esegui(self, *argomenti, attesa=45):
         argomenti = [str(a) for a in argomenti]
         if any(ord(c) < 32 for a in argomenti for c in a):
             raise ErroreFirewall(N("Caratteri non validi."))
-        comando = [
-            "ssh", "-T", "-i", str(self.cartella / "id_ed25519"), "-p", str(self.porta),
-            "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=5",
-            "-o", "ControlMaster=no", "-o", "ControlPath=none",
-            # La prima volta impara l'impronta del firewall, poi rifiuta se cambia
-            "-o", "StrictHostKeyChecking=accept-new", "-o", f"UserKnownHostsFile={self.cartella / 'known_hosts'}",
-            "--", f"root@{self.host}", shlex.join(argomenti)]
+        presa = None if argomenti[0] == "confirm" else self.apri()
+        comando = [*self.ssh("-o", "ControlMaster=no", presa=presa), shlex.join(argomenti)]
         try:
             esito = subprocess.run(comando, capture_output=True, text=True, timeout=attesa, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             raise NonRaggiungibile(N("Il firewall non ha risposto in tempo.")) from None
+        finally:
+            if argomenti[0] == "apply":                # con regole nuove si vede subito se si entra ancora
+                self.chiudi()
         try:
             risposta = json.loads(esito.stdout)
         except ValueError:
@@ -97,6 +152,7 @@ def spiega(errore):
             ("refused", N("SSH rifiutato: il servizio è fermo o la porta è sbagliata.")),
             ("No route", N("Nessuna strada per raggiungere il firewall.")),
             ("resolve", N("Il nome del firewall non esiste nel DNS.")),
+            ("mux_client", N("Il firewall non risponde: spento, irraggiungibile o SSH chiuso.")),
             ("No such file", N("Sul firewall manca firewallo-ctl: serve Firewallo 27.1.")))
     for pezzo, testo in casi:
         if pezzo in errore:

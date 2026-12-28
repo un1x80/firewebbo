@@ -34,6 +34,9 @@ regole su siti e app (origine con eccezioni, destinazione, porta, servizi dell'e
 rotte statiche, avvio e arresto. Per ogni regola si vede quanto ha accettato o bloccato (il contatore di nftables) e, se scrive nei log,
 le singole connessioni. File e backup fino a 64 KB.
 
+Verso ogni firewall tiene una connessione SSH sola, per tutte le pagine e tutti gli utenti, e la chiude dopo due minuti senza comandi.
+Solo Conferma ne apre una nuova, apposta: così si è sicuri che con le regole in prova si entra ancora.
+
 Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https (nginx, Caddy) e avviala con
 `FIREWEBBO_HTTPS=1`: senza https le password passano in chiaro.
 

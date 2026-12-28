@@ -54,6 +54,7 @@ avviso() { echo "{\"timestamp\":\"$(date -d "$1 minutes ago" +%FT%T.000000%z)\",
 cat > "$D/bin/ssh" <<A
 #!/bin/bash
 [ ! -e "$D/spento" ] || { echo "ssh: connect to host demo port 22: Connection timed out" >&2; exit 255; }
+case " \$* " in *" -O check "*) exit 255 ;; *" -O "*|*" -N "*) exit 0 ;; esac   # connessione condivisa: qui non serve
 export SSH_ORIGINAL_COMMAND="\${@: -1}"
 [ -s "$D/riga" ] || { (cd "$QUI/.." && .venv/bin/python -c 'import re,sys; from firewebbo.firewall import riga_autorizzazione as r; print(re.search(r"command=\"((?:[^\"\\\\]|\\\\.)*)\"", r(sys.argv[1]))[1].replace("\\\\\"", "\""))' "\$FIREWEBBO_DATI") > "$D/riga.\$\$" && mv "$D/riga.\$\$" "$D/riga"; }
 riga=\$(cat "$D/riga")
