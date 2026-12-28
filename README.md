@@ -25,6 +25,8 @@ Utente `demo`, password `demo-firewebbo-prova`.
 Fa qualche domanda, crea il primo utente e dice l'indirizzo https da aprire. Backup, aggiornamento, certificato e problemi:
 [docs/INSTALLAZIONE.md](docs/INSTALLAZIONE.md) ([English](docs/INSTALL.md)).
 
+Un esempio completo, con due sedi, una VPN e BlueView: [docs/GUIDA-COMPLETA.md](docs/GUIDA-COMPLETA.md) ([English](docs/FULL-GUIDE.md)).
+
 ## Usarla senza Docker
 
     ./avvia.sh utente     # crea il primo utente, amministratore

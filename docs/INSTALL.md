@@ -2,6 +2,8 @@
 
 [Italiano](INSTALLAZIONE.md)
 
+For a full example, from installation to daily use with two sites: [FULL-GUIDE.md](FULL-GUIDE.md).
+
 ## What you need
 
 - A Linux computer **that is not the firewall**, on whenever you want to use Firewebbo. Docker adds nftables rules of its own, which on the firewall could

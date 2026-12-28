@@ -2,6 +2,8 @@
 
 [English](INSTALL.md)
 
+Per un esempio completo, dall'installazione all'uso con due sedi: [GUIDA-COMPLETA.md](GUIDA-COMPLETA.md).
+
 ## Cosa serve
 
 - Un computer Linux **che non sia il firewall**, acceso quando vuoi usare Firewebbo. Docker aggiunge regole nftables sue, che sul firewall potrebbero
