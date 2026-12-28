@@ -19,7 +19,7 @@ Utente `demo`, password `demo-firewebbo`.
 
 ## Usarla
 
-    ./avvia.sh utente     # crea il primo utente
+    ./avvia.sh utente     # crea il primo utente, amministratore
     ./avvia.sh            # http://127.0.0.1:8090
 
 Poi in **Firewall collegati** aggiungi il firewall, e metti la riga che vedi in `/root/.ssh/authorized_keys` del firewall.
@@ -36,6 +36,21 @@ le singole connessioni. File e backup fino a 64 KB.
 
 Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https (nginx, Caddy) e avviala con
 `FIREWEBBO_HTTPS=1`: senza https le password passano in chiaro.
+
+## Utenti e accessi
+
+Gli altri utenti si creano da **Amministrazione → Utenti**: Firewebbo dà una password provvisoria, da cambiare al primo accesso.
+
+| Ruolo | Cosa può fare |
+|---|---|
+| Sola lettura | vede tutto, tranne file e backup; non cambia niente |
+| Operatore | cambia regole, NAT, protezioni, rotte e SD-WAN, e le applica |
+| Amministratore | tutto: anche rete, file, backup, ritorno a una versione, firewall collegati, BlueView, utenti e fermare il firewall |
+
+Ruolo cambiato, utente disattivato o password reimpostata valgono subito, anche per chi è già dentro. Un accesso si chiude dopo un'ora
+senza fare niente, e comunque dopo 12 ore; in **Account** ognuno vede i suoi e li può chiudere. Deve restare sempre un amministratore attivo.
+Se nessuno riesce più a entrare, `./avvia.sh utente` con un nome che c'è già gli dà una password nuova e lo riattiva; con un nome nuovo
+crea un amministratore. Gli utenti che c'erano prima dei ruoli restano amministratori.
 
 ## Lingue
 

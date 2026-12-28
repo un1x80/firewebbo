@@ -5,7 +5,7 @@
 {% block contenuto %}
 {% if d.conf %}{% set c = d.conf.conf %}
 <form method="post">{{ csrf_campo() }}<div class="griglia">
-<section class="pannello largo12"><header><h2>{{ _('Interfacce') }}</h2><a href="{{ url_for('file', nome='interfaces') }}">{{ _('Cambia gli indirizzi') }}</a></header>
+<section class="pannello largo12"><header><h2>{{ _('Interfacce') }}</h2>{% if puo('file') %}<a href="{{ url_for('file', nome='interfaces') }}">{{ _('Cambia gli indirizzi') }}</a>{% endif %}</header>
   <div class="scorri"><table><thead><tr><th>{{ _('Nome') }}</th><th>{{ _('Zona') }}</th><th>{{ _('Indirizzi') }}</th><th>{{ _('Stato') }}</th></tr></thead><tbody>
   {% for i in schede %}<tr><td class="mono">{{ i.name }}</td><td><select name="zona_{{ i.name }}" aria-label="{{ _('Zona di {p1}', p1=i.name) }}">{% for k, z in ZC.items() %}<option value="{{ k }}"{% if i.zona == k %} selected{% endif %}>{{ NOMI[z] }}</option>{% endfor %}<option value=""{% if not i.zona %} selected{% endif %}>{{ _('Nessuna') }}</option></select></td>
     <td class="mono taglia">{{ i.addresses|join(' ') or '—' }}</td><td>{% if not i.presente %}<span class="spia medio">{{ _('Assente') }}</span>{% elif i.state == 'DOWN' %}<span class="spia male">{{ _('Spenta') }}</span>{% else %}<span class="spia bene">{{ _('Collegata') }}</span>{% endif %}</td></tr>{% endfor %}

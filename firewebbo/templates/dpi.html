@@ -7,7 +7,7 @@
 {% if not d.dpi.installed %}<p class="avviso medio">{{ _h('Suricata non è installato sul firewall: <code>apt install suricata</code>') }}</p>
 {% elif not d.dpi.active %}<p class="avviso medio">{{ _('Suricata è fermo: si accende al primo blocco o quando aggiungi una rete controllata.') }}</p>{% endif %}
 <div class="griglia">
-<section class="pannello largo8"><header><h2>{{ _('Reti controllate') }}</h2><span class="nota">{{ _('Si aggiungono e si tolgono con Applica') }}</span><a href="{{ url_for('file', nome='dpi') }}">{{ _('Apri il file') }}</a></header>
+<section class="pannello largo8"><header><h2>{{ _('Reti controllate') }}</h2><span class="nota">{{ _('Si aggiungono e si tolgono con Applica') }}</span>{% if puo('file') %}<a href="{{ url_for('file', nome='dpi') }}">{{ _('Apri il file') }}</a>{% endif %}</header>
   <table><thead><tr><th>{{ _('Nome') }}</th><th>{{ _('Traffico') }}</th><th></th></tr></thead><tbody>{% for n in d.dpi.names %}<tr><td><b>{{ n }}</b></td><td class="mono">{% for r in d.dpi.traffic.rules if 'comment "' ~ n ~ '"' in r.text %}{{ r.text.split(' ct state')[0] }}{% endfor %}</td><td class="fine-riga">{{ togli(url_for('dpi_azione', azione='togli'), {'nome': n}, _('Non controllare più «{p1}»?', p1=n)) }}</td></tr>
   {% else %}<tr><td colspan="3" class="vuoto">{{ _('Nessuna rete controllata: i blocchi qui sotto non hanno effetto.') }}</td></tr>{% endfor %}</tbody></table></section>
 <section class="pannello largo4"><header><h2>{{ _('Aggiungi una rete') }}</h2></header>

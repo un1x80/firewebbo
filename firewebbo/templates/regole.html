@@ -7,7 +7,7 @@
   {{ scegli_zona(_('Origine'), 'da', request.args.get('da'), _('Tutte le zone')) }}{{ scegli_zona(_('Destinazione'), 'a', request.args.get('a'), _('Tutte le zone')) }}
   <label>{{ _('Azione') }}<select name="azione"><option value="">{{ _('Tutte') }}</option><option value="accept"{% if request.args.get('azione') == 'accept' %} selected{% endif %}>{{ _('Accetta') }}</option><option value="blocca"{% if request.args.get('azione') == 'blocca' %} selected{% endif %}>{{ _('Blocca') }}</option></select></label>
   <label class="cerca">{{ _('Cerca') }}<input name="cerca" type="search" value="{{ request.args.get('cerca', '') }}" placeholder="{{ _('Nome, indirizzo o porta') }}"></label>
-  <div class="destra"><a class="bottone" id="nuova" href="{{ url_for('regola_nuova') }}">{{ _('Aggiungi regola') }}</a></div>
+  <div class="destra"><a class="bottone"{% if not puo('regola_nuova') %} hidden{% endif %} id="nuova" href="{{ url_for('regola_nuova') }}">{{ _('Aggiungi regola') }}</a></div>
 </form>
 <section class="pannello"><div class="scorri"><table>
   <thead><tr><th class="numero">N.</th><th>{{ _('Nome') }}</th><th>{{ _('Origine') }}</th><th>{{ _('Destinazione') }}</th><th>{{ _('Servizio') }}</th><th>{{ _('Azione') }}</th><th>{{ _('Traffico') }}</th><th>{{ _('Log') }}</th><th></th></tr></thead><tbody class="gruppo">

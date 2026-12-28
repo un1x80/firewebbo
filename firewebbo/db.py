@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS firewall (
 CREATE TABLE IF NOT EXISTS registro (
     id INTEGER PRIMARY KEY, quando INTEGER NOT NULL, utente TEXT NOT NULL, firewall TEXT NOT NULL,
     azione TEXT NOT NULL, dettaglio TEXT NOT NULL, riuscita INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessioni (          -- accessi aperti: gettone è l'impronta di quello nel cookie
+    id INTEGER PRIMARY KEY AUTOINCREMENT, gettone TEXT NOT NULL UNIQUE, utente INTEGER NOT NULL, creata INTEGER NOT NULL, vista INTEGER NOT NULL,
+    indirizzo TEXT NOT NULL, programma TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS accessi_falliti (quando INTEGER NOT NULL, indirizzo TEXT NOT NULL);
 """
 
@@ -44,6 +47,19 @@ def crea(percorso):
     except sqlite3.OperationalError as e:
         if "duplicate column" not in str(e):
             raise
+    # attivo: può entrare; cambia: deve scegliere la sua password; entrato: ultimo accesso
+    for col in ("attivo INTEGER NOT NULL DEFAULT 1", "cambia INTEGER NOT NULL DEFAULT 0", "entrato INTEGER NOT NULL DEFAULT 0"):
+        try:
+            con.execute(f"ALTER TABLE utenti ADD COLUMN {col}")
+        except sqlite3.OperationalError as e:
+            if "duplicate column" not in str(e):
+                raise
+    con.commit()
+    # Prima dei ruoli tutti potevano tutto: chi c'era già resta amministratore. Le due cose insieme, o nessuna
+    con.execute("BEGIN IMMEDIATE")
+    if "ruolo" not in [c["name"] for c in con.execute("PRAGMA table_info(utenti)")]:
+        con.execute("ALTER TABLE utenti ADD COLUMN ruolo TEXT NOT NULL DEFAULT 'lettura'")
+        con.execute("UPDATE utenti SET ruolo='amministratore'")
     con.commit()
     con.close()
 

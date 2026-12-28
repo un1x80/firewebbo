@@ -1,6 +1,8 @@
 // I testi nella lingua della pagina: li scrive il server (lingua.py, NELLA_PAGINA)
 const TESTI = JSON.parse(document.querySelector("#testi")?.textContent || "{}");
 const T = (testo) => TESTI[testo] || testo;
+// Chi può solo guardare: i campi non si scrivono (i bottoni li toglie il foglio di stile, e comunque il server rifiuta)
+if (document.body.classList.contains("sola-lettura")) document.querySelectorAll("main form[method=post] :is(input, select, textarea)").forEach((e) => { e.disabled = true; });
 // Conto alla rovescia delle regole in prova: a zero ricarica, e la pagina dice com'è andata.
 // GET della pagina, non reload: dopo un invio di modulo reload lo rimanderebbe.
 const striscia = document.querySelector("[data-secondi]");

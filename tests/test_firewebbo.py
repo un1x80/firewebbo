@@ -1,9 +1,12 @@
 """Prove di Firewebbo contro un Firewallo 27 vero in una rete isolata (demo/prepara.sh)."""
+import json
+import base64
 import html
 import io
 import os
 import re
 import shlex
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -12,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import firewebbo
-from firewebbo import db, lingua, regole
+from firewebbo import db, lingua, regole, utenti
 from firewebbo.firewall import HOST, ErroreFirewall, Firewall, NonRaggiungibile
 from werkzeug.security import generate_password_hash
 
@@ -171,7 +174,7 @@ class Pagine(unittest.TestCase):
         firewebbo.SECONDI_PROVA = 10
         cls.app = firewebbo.crea_app()
         with cls.app.app_context():
-            db.scrivi("INSERT INTO utenti (nome, password) VALUES ('ada', ?)", generate_password_hash(PASSWORD))
+            db.scrivi("INSERT INTO utenti (nome, password, ruolo) VALUES ('ada', ?, 'amministratore')", generate_password_hash(PASSWORD))
             db.scrivi("INSERT INTO firewall (nome, host) VALUES ('Prova', 'demo.locale')")
 
     @classmethod
@@ -256,6 +259,213 @@ class Pagine(unittest.TestCase):
         for _ in range(5):
             self.assertIn("sbagliati", self.entra("no").get_data(as_text=True))
         self.assertEqual(self.entra().status_code, 429)
+
+    # ---------- utenti, ruoli e accessi ----------
+    def altro(self, nome, ruolo="lettura", **campi):
+        """Un altro browser, con un utente nuovo già entrato."""
+        with self.app.app_context():
+            n = db.scrivi("INSERT INTO utenti (nome, password, ruolo) VALUES (?,?,?)", nome, generate_password_hash(PASSWORD), ruolo)
+        self.addCleanup(self.via, n)
+        c = self.app.test_client()
+        self.accedi(c, nome)
+        return n, c
+
+    def via(self, n):
+        with self.app.app_context():
+            db.scrivi("DELETE FROM sessioni WHERE utente=?", n)
+            db.scrivi("DELETE FROM utenti WHERE id=?", n)
+
+    def accedi(self, c, nome, password=PASSWORD):
+        c.get("/entra")
+        self.posta(c, "/entra", nome=nome, password=password)
+        c.get("/account")                                       # la prima pagina crea il csrf nuovo
+
+    def posta(self, c, dove, **campi):
+        with c.session_transaction() as s:
+            gettone = s.get("csrf", "")
+        return c.post(dove, data={"csrf": gettone, **campi})
+
+    def test_ogni_pagina_ha_un_ruolo(self):
+        elenchi = (utenti.SENZA_ACCESSO, utenti.LETTURA, utenti.OPERATORE, utenti.AMMINISTRATORE)
+        self.assertEqual(sorted(r for e in elenchi for r in e), sorted({r.endpoint for r in self.app.url_map.iter_rules()}))
+        self.assertEqual(utenti.serve("pagina_dimenticata"), "amministratore")
+
+    def test_ruoli_su_ogni_comando(self):
+        """Ogni modulo, mandato da chi non può: rifiutato, e il firewall non viene nemmeno chiamato."""
+        _, lettura = self.altro("lea")
+        _, operatore = self.altro("ugo", "operatore")
+        valori = {"zona": "lan2wan", "nome": "conf", "n": 1, "numero": 1, "tipo": "regola", "come": "reset", "azione": "togli"}
+        provati = 0
+        with mock.patch("firewebbo.firewall.Firewall.esegui", side_effect=AssertionError("comando partito")):
+            for r in self.app.url_map.iter_rules():
+                if "POST" not in r.methods or r.endpoint in utenti.SENZA_ACCESSO | {"account", "esci", "sessione_chiudi"}:
+                    continue
+                with self.app.test_request_context():
+                    dove = r.build({k: v for k, v in valori.items() if k in r.arguments})[1]
+                minimo = utenti.serve(r.endpoint, True, "togli")
+                self.assertNotEqual(minimo, "lettura", dove)
+                self.assertEqual(self.posta(lettura, dove).status_code, 403, dove)
+                if minimo == "amministratore":
+                    self.assertEqual(self.posta(operatore, dove).status_code, 403, dove)
+                provati += 1
+            for c in (lettura, operatore):
+                for dove in ("/file", "/file/conf", "/backup", "/utenti", "/blueview/conferma"):
+                    self.assertEqual(c.get(dove).status_code, 403, dove)
+        self.assertGreater(provati, 35)
+        self.assertEqual(self.posta(operatore, "/regole/lan2wan/aggiungi", proto="tcp", porta="8181", azione="accept", nome="di ugo").status_code, 302)
+        self.assertIn("di ugo", self.file("lan2wan"))
+        self.assertEqual(self.posta(lettura, "/firewall/1/scegli").status_code, 302)
+
+    def test_ruoli_nessun_link_vietato(self):
+        """Chi può meno non trova collegamenti che poi lo respingono."""
+        for nome, ruolo in (("lea2", "lettura"), ("ugo2", "operatore")):
+            _, c = self.altro(nome, ruolo)
+            aperte, coda, vietati = set(), ["/"], []
+            while coda:
+                dove = coda.pop()
+                r = c.get(dove, follow_redirects=True)
+                if r.status_code == 403:
+                    vietati.append(dove)
+                for x in re.findall(r'<a (?![^>]*hidden)[^>]*href="(/[^"#]*)"', r.get_data(as_text=True)):
+                    x = x.replace("&amp;", "&")
+                    forma = re.sub(r"\d+", "0", x.split("?")[0])
+                    if not x.startswith("/static") and forma not in aperte:
+                        aperte.add(forma)
+                        coda.append(x)
+            self.assertEqual(vietati, [], ruolo)
+            self.assertGreater(len(aperte), 15)
+
+    def test_sola_lettura_non_vede_la_chiave_di_blueview(self):
+        with self.app.app_context():
+            db.scrivi("UPDATE firewall SET blueview='https://bv.example/', blueview_id='prova', blueview_chiave=? WHERE nome='Prova'", "k" * 43)
+        self.addCleanup(self.manda, "/blueview", indirizzo="")
+        _, c = self.altro("lea3")
+        p = c.get("/blueview").get_data(as_text=True)
+        self.assertNotIn("k" * 43, p)
+        self.assertIn("k" * 43, self.pagina("/blueview"))
+        corpo = re.search(r"/embed\?t=[\w-]+\.([\w-]+)\.", p)[1]
+        dati = json.loads(base64.urlsafe_b64decode(corpo + "=" * (-len(corpo) % 4)))
+        self.assertEqual((dati["actions"], dati["origin"]), ([], "http://localhost"))           # guarda, ma non propone blocchi
+
+    def test_utente_nuovo_sceglie_la_password(self):
+        p = self.manda("/utenti/crea", nome="gio", ruolo="operatore").get_data(as_text=True)
+        provvisoria = re.search(r'id="provvisoria" readonly value="([^"]+)"', p)[1]
+        with self.app.app_context():
+            n = db.riga("SELECT id FROM utenti WHERE nome='gio'")["id"]
+        self.addCleanup(self.via, n)
+        self.assertNotIn(provvisoria, self.pagina("/utenti") + self.pagina("/registro"))
+        self.assertIn("già un utente", self.manda("/utenti/crea", nome="gio", ruolo="lettura").get_data(as_text=True))
+        for nome, ruolo in (("", "lettura"), ("a b", "lettura"), ("x" * 41, "lettura"), ("<b>", "lettura"), ("ivo", "capo")):
+            self.assertIn("Servono un ruolo", self.manda("/utenti/crea", nome=nome, ruolo=ruolo).get_data(as_text=True))
+        c = self.app.test_client()
+        self.accedi(c, "gio", provvisoria)
+        for dove in ("/", "/regole/lan2wan", "/traffico/1"):
+            self.assertEqual(c.get(dove).headers["Location"], "/account")
+        self.assertEqual(self.posta(c, "/applica").headers["Location"], "/account")
+        self.posta(c, "/account", vecchia=provvisoria, nuova=provvisoria, ripeti=provvisoria)     # la stessa non vale
+        self.assertEqual(c.get("/").status_code, 302)
+        self.posta(c, "/account", vecchia=provvisoria, nuova="una mia password", ripeti="una mia password")
+        self.assertEqual(c.get("/").status_code, 200)
+        # reimpostata: fuori subito, e quella di prima non vale più
+        self.assertIn('id="provvisoria"', self.manda(f"/utenti/{n}/password").get_data(as_text=True))
+        self.assertEqual(c.get("/").headers["Location"], "/entra")
+        self.accedi(c, "gio", "una mia password")
+        self.assertEqual(c.get("/").headers["Location"], "/entra")
+
+    def test_ruolo_e_disattivato_valgono_subito(self):
+        n, c = self.altro("eva", "operatore")
+        self.assertEqual(c.get("/regole/nuova").status_code, 200)
+        self.assertIn("Ruolo cambiato: eva", self.manda(f"/utenti/{n}/ruolo", ruolo="lettura").get_data(as_text=True))
+        self.assertEqual(c.get("/regole/nuova").status_code, 403)
+        self.manda(f"/utenti/{n}/disattiva")
+        self.assertEqual(c.get("/").headers["Location"], "/entra")
+        self.accedi(c, "eva")
+        self.assertEqual(c.get("/").headers["Location"], "/entra")
+        self.manda(f"/utenti/{n}/attiva")
+        self.accedi(c, "eva")
+        self.assertEqual(c.get("/").status_code, 200)
+        self.manda(f"/utenti/{n}/elimina")
+        self.assertEqual(c.get("/").headers["Location"], "/entra")
+        self.assertIn("Utente eliminato", self.pagina("/registro"))
+
+    def test_resta_sempre_un_amministratore(self):
+        with self.app.app_context():
+            ada = db.riga("SELECT id FROM utenti WHERE nome='ada'")["id"]
+        for azione in ("disattiva", "elimina", "password", "ruolo"):
+            self.assertIn("solo un altro amministratore", self.manda(f"/utenti/{ada}/{azione}", ruolo="lettura").get_data(as_text=True))
+        # due amministratori che si tolgono a vicenda: il secondo comando arriva quando il primo è già disattivato
+        n, c = self.altro("ivo", "amministratore")
+        with self.app.app_context():
+            db.scrivi("UPDATE utenti SET attivo=0 WHERE id=?", ada)
+            gia_letto = dict(db.riga("SELECT utenti.*, 0 AS sessione, 0 AS vista FROM utenti WHERE id=?", ada), attivo=1)
+        try:
+            with mock.patch("firewebbo.utenti.di_chi", return_value=gia_letto):
+                for azione in ("disattiva", "elimina", "ruolo"):
+                    self.assertIn("almeno un amministratore", self.manda(f"/utenti/{n}/{azione}", ruolo="lettura").get_data(as_text=True))
+        finally:
+            with self.app.app_context():
+                db.scrivi("UPDATE utenti SET attivo=1 WHERE id=?", ada)
+        self.assertEqual(c.get("/utenti").status_code, 200)
+
+    def test_accessi_si_chiudono_davvero(self):
+        n, c = self.altro("noa")
+        copia = self.app.test_client()                          # il cookie rubato
+        copia.set_cookie("firewebbo", c.get_cookie("firewebbo").value)
+        self.assertEqual(copia.get("/account").status_code, 200)
+        with c.session_transaction() as s, self.app.app_context():
+            self.assertNotIn(s["gettone"], str([tuple(r) for r in db.righe("SELECT * FROM sessioni")]))
+        self.posta(c, "/esci")
+        self.assertEqual(copia.get("/account").headers["Location"], "/entra")
+        # scadenze: un'ora ferma, dodici in tutto. Il traffico in diretta non conta come attività
+        for campo, quanto in (("vista", utenti.FERMO), ("creata", utenti.MASSIMO)):
+            self.accedi(c, "noa")
+            with self.app.app_context():
+                db.scrivi(f"UPDATE sessioni SET {campo}=? WHERE utente=?", int(time.time()) - quanto + 30, n)
+                prima = db.riga("SELECT vista FROM sessioni WHERE utente=?", n)["vista"]
+                with mock.patch("firewebbo.firewall.contatori", return_value=({}, 0)):
+                    self.assertEqual(c.get("/traffico/1").status_code, 200)
+                self.assertEqual(db.riga("SELECT vista FROM sessioni WHERE utente=?", n)["vista"], prima)
+                db.scrivi(f"UPDATE sessioni SET {campo}={campo}-60 WHERE utente=?", n)
+            self.assertEqual(c.get("/account").headers["Location"], "/entra", campo)
+        # un altro utente non può chiudere i miei, un amministratore sì
+        self.accedi(c, "noa")
+        with self.app.app_context():
+            mia = db.riga("SELECT sessioni.id FROM sessioni JOIN utenti ON utenti.id=utente WHERE nome='ada' ORDER BY sessioni.id DESC")["id"]
+            sua = db.riga("SELECT id FROM sessioni WHERE utente=? ORDER BY id DESC", n)["id"]
+        self.assertEqual(self.posta(c, "/account/sessioni", numero=mia).status_code, 403)
+        self.assertEqual(self.c.get("/account").status_code, 200)
+        self.manda("/account/sessioni", numero=sua, torna="utenti")
+        self.assertEqual(c.get("/account").headers["Location"], "/entra")
+
+    def test_utenti_di_prima_restano_amministratori(self):
+        f = self.d / "vecchio.db"
+        con = sqlite3.connect(f)
+        con.execute("CREATE TABLE utenti (id INTEGER PRIMARY KEY, nome TEXT NOT NULL UNIQUE, password TEXT NOT NULL)")
+        con.execute("INSERT INTO utenti (nome, password) VALUES ('vecchio', 'x')")
+        con.commit()
+        con.close()
+        for _ in range(2):                                      # la seconda volta non deve promuovere chi è arrivato dopo
+            db.crea(f)
+            con = sqlite3.connect(f)
+            trovati = con.execute("SELECT nome, ruolo, attivo, cambia FROM utenti ORDER BY id").fetchall()
+            con.execute("INSERT OR IGNORE INTO utenti (nome, password) VALUES ('nuovo', 'x')")
+            con.commit()
+            con.close()
+        self.assertEqual(trovati, [("vecchio", "amministratore", 1, 0), ("nuovo", "lettura", 1, 0)])
+
+    def test_utente_da_terminale(self):
+        n, c = self.altro("tea")
+        with self.app.app_context():
+            db.scrivi("UPDATE utenti SET attivo=0 WHERE id=?", n)
+        r = self.app.test_cli_runner().invoke(args=["utente"], input="tea\nnuova-password-1\nnuova-password-1\n")
+        self.assertEqual(r.exit_code, 0, r.output)
+        self.accedi(c, "tea", "nuova-password-1")
+        self.assertEqual((c.get("/account").status_code, c.get("/utenti").status_code), (200, 403))    # riattivata, stesso ruolo
+        r = self.app.test_cli_runner().invoke(args=["utente"], input="capo\nnuova-password-1\nnuova-password-1\n")
+        with self.app.app_context():
+            capo = db.riga("SELECT * FROM utenti WHERE nome='capo'")
+        self.addCleanup(self.via, capo["id"])
+        self.assertEqual(capo["ruolo"], "amministratore")
 
     def test_cambio_password_chiude_le_altre_sessioni(self):
         altro = self.app.test_client()

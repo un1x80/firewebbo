@@ -7,7 +7,7 @@
 <div class="griglia">
 <section class="pannello largo12"><header><h2>{{ _('Stato del sistema') }}</h2><div class="comandi">
     <form method="post" action="{{ url_for('applica') }}">{{ csrf_campo() }}<button class="{{ 'secondario' if d.stato.running }}">{{ _('Ricarica le regole') if d.stato.running else _('Avvia il firewall') }}</button></form>
-    {% if d.stato.running %}<details class="tendina"><summary class="bottone secondario">{{ _('Ferma') }}{{ icona('giu') }}</summary><div><div class="chiedi"><span>{{ _h('<b>Da fermo passa tutto il traffico</b>, da ogni zona verso ogni zona.') }}</span>
+    {% if d.stato.running and puo('ferma') %}<details class="tendina"><summary class="bottone secondario">{{ _('Ferma') }}{{ icona('giu') }}</summary><div><div class="chiedi"><span>{{ _h('<b>Da fermo passa tutto il traffico</b>, da ogni zona verso ogni zona.') }}</span>
       <form method="post" action="{{ url_for('ferma', come='stop') }}">{{ csrf_campo() }}<button class="pericolo">{{ _('Ferma, tieni il NAT') }}</button></form>
       <form method="post" action="{{ url_for('ferma', come='reset') }}">{{ csrf_campo() }}<button class="pericolo">{{ _('Ferma e togli tutto') }}</button></form></div></div></details>{% endif %}</div></header>
   <div class="stati">
@@ -32,7 +32,7 @@ mkdir -p /etc/systemd/system/prometheus-node-exporter.service.d
 printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nRestart=always\nRestartSec=15\n' > /etc/systemd/system/prometheus-node-exporter.service.d/firewebbo.conf
 systemctl daemon-reload
 systemctl restart prometheus-node-exporter</pre></li>
-    <li>{{ _('Apri la porta solo a questo computer: la regola è già scritta, controllala, salvala e premi Applica.') }} <a href="{{ url_for('traffico_regola') }}">{{ _('Prepara la regola') }}</a></li>
+    <li>{{ _('Apri la porta solo a questo computer: la regola è già scritta, controllala, salvala e premi Applica.') }} {% if puo('traffico_regola') %}<a href="{{ url_for('traffico_regola') }}">{{ _('Prepara la regola') }}</a>{% endif %}</li>
     <li>{{ _('Torna qui: il traffico compare da solo.') }}</li></ol></details></section>
 
 <section class="pannello largo6"><header><h2>{{ _('Messaggi') }}</h2></header>

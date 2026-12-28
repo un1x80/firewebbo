@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +18,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from flask import flash as _flash
 
-from . import db, firewall, lingua, regole
+from . import db, firewall, lingua, regole, utenti
 from .firewall import ErroreFirewall, Firewall, NonRaggiungibile
 from .lingua import N, T
 
@@ -61,7 +62,7 @@ BLUEVIEW_CHIAVE = re.compile(r"[A-Za-z0-9_-]{32,128}")
 CONSENSO = 600                                        # secondi per premere Consenti in BlueView
 
 
-def biglietto_blueview(chiave, fw_id, utente, lingua="it", durata=60, origine=""):
+def biglietto_blueview(chiave, fw_id, utente, lingua="it", durata=60, origine="", blocca=True):
     """Biglietto per entrare in BlueView senza password (JWT HS256, protocollo /embed di BlueView): vale una volta,
     per 60 secondi, solo per questo firewall e in sola lettura. Con l'origine di Firewebbo, BlueView può proporre
     blocchi (messaggio blueview:block alla pagina): la regola la scrive Firewebbo, dopo la conferma di chi la guarda."""
@@ -71,7 +72,7 @@ def biglietto_blueview(chiave, fw_id, utente, lingua="it", durata=60, origine=""
     testa = b64(json.dumps({"alg": "HS256", "typ": "JWT", "kid": fw_id}, separators=(",", ":")).encode())
     corpo = b64(json.dumps({"fw": fw_id, "iat": adesso, "exp": adesso + durata, "jti": secrets.token_hex(12),
                             "u": utente, "app": "Firewebbo", "lang": lingua,
-                            **({"origin": origine, "actions": ["block"]} if origine else {})}, separators=(",", ":")).encode())
+                            **({"origin": origine, "actions": ["block"] if blocca else []} if origine else {})}, separators=(",", ":")).encode())
     firma = hmac.new(chiave.encode(), f"{testa}.{corpo}".encode(), "sha256").digest()
     return f"{testa}.{corpo}.{b64(firma)}"
 
@@ -91,7 +92,7 @@ def crea_app(cartella=None):
         SECRET_KEY=prepara_cartella(cartella), CARTELLA=cartella, DATABASE=cartella / "firewebbo.db",
         SESSION_COOKIE_NAME="firewebbo", SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
         SESSION_COOKIE_SECURE=os.environ.get("FIREWEBBO_HTTPS") == "1",
-        PERMANENT_SESSION_LIFETIME=8 * 3600, MAX_CONTENT_LENGTH=256 * 1024)
+        PERMANENT_SESSION_LIFETIME=utenti.MASSIMO, MAX_CONTENT_LENGTH=256 * 1024)
     app.teardown_appcontext(db.chiudi)
     app.jinja_env.filters["quando"] = lingua.data
     app.jinja_env.filters["migliaia"] = lingua.numero
@@ -101,23 +102,39 @@ def crea_app(cartella=None):
                                  _=lingua.html, _h=lingua.html_ricco, LINGUA=lingua.scelta, LINGUE=lingua.NOMI,
                                  TESTI_JS=lambda: {t: T(t) for t in lingua.NELLA_PAGINA})
 
+    def puo(pagina, posta=False, azione=None):
+        """Chi guarda può aprire questa pagina, o mandarle un modulo? Nei modelli serve a non mostrare quello che non può fare."""
+        return utenti.basta(g.get("utente"), utenti.serve(pagina, posta, azione))
+
+    def apribile(indirizzo):
+        """Come puo, da un indirizzo già scritto."""
+        pagina, argomenti = app.url_map.bind("").match(urlsplit(indirizzo).path)
+        return puo(pagina, azione=argomenti.get("azione"))
+
+    app.jinja_env.globals.update(puo=puo, apribile=apribile, RUOLI=utenti.RUOLI, COSA_PUO=utenti.COSA_PUO, MINIMA=utenti.MINIMA)
+    app.jinja_env.filters["programma"] = utenti.programma
+
     # ---------- accesso ----------
     @app.before_request
     def controlli():
         g.utente = None
         if request.endpoint == "static":
             return None
-        if "utente" in session:
-            g.utente = db.riga("SELECT * FROM utenti WHERE id=?", session["utente"])
-            # Cambiando la password le altre sessioni aperte non valgono più
-            if g.utente and session.get("sigla") != g.utente["password"][-16:]:
-                g.utente = None
+        if session.get("gettone"):
+            g.utente = utenti.di_chi(session["gettone"], conta=request.endpoint != "traffico_live")
         if request.method == "POST":
             atteso, dato = session.get("csrf", ""), request.form.get("csrf", "")
             if not atteso or not hmac.compare_digest(atteso.encode(), dato.encode()):
                 abort(400)
-        if g.utente is None and request.endpoint not in ("entra", "cambia_lingua", "blueview_ritorno"):
+        if request.endpoint is None or request.endpoint in utenti.SENZA_ACCESSO:
+            return None if g.utente or request.endpoint else redirect(url_for("entra"))
+        if g.utente is None:
             return redirect(url_for("entra"))
+        # Una password data da un amministratore serve solo a sceglierne una propria
+        if g.utente["cambia"] and request.endpoint not in ("account", "esci"):
+            return redirect(url_for("account"))
+        if not puo(request.endpoint, request.method == "POST", (request.view_args or {}).get("azione")):
+            abort(403)
         return None
 
     @app.context_processor
@@ -154,12 +171,12 @@ def crea_app(cartella=None):
             # Il controllo si fa anche se il nome non esiste: il tempo di risposta non lo rivela
             giusta = check_password_hash(trovato["password"] if trovato else PASSWORD_FINTA,
                                          request.form.get("password", ""))
-            if trovato and giusta:
+            if trovato and giusta and trovato["attivo"]:
                 chiesta = session.get("lingua")            # scelta poco fa in questa pagina: diventa la sua
                 session.clear()
                 if chiesta:
                     db.scrivi("UPDATE utenti SET lingua=? WHERE id=?", chiesta, trovato["id"])
-                session["utente"], session["sigla"] = trovato["id"], trovato["password"][-16:]
+                session["gettone"] = utenti.apri(trovato["id"], request.remote_addr, request.user_agent.string)
                 session.permanent = True
                 return redirect(url_for("panoramica"))
             db.scrivi("INSERT INTO accessi_falliti VALUES (?,?)", ora, request.remote_addr)
@@ -179,6 +196,7 @@ def crea_app(cartella=None):
 
     @app.post("/esci")
     def esci():
+        db.scrivi("DELETE FROM sessioni WHERE id=?", g.utente["sessione"])
         session.clear()
         return redirect(url_for("entra"))
 
@@ -1311,7 +1329,7 @@ def crea_app(cartella=None):
                 # accesso senza password: biglietto firmato, nuovo a ogni apertura della pagina
                 origine = mia_origine()
                 sorgente = g.cornice + "/embed?t=" + biglietto_blueview(fw["blueview_chiave"], fw["blueview_id"], g.utente["nome"],
-                                                                        lingua=lingua.scelta(), origine=origine)
+                                                                        lingua=lingua.scelta(), origine=origine, blocca=puo("blueview_blocca"))
             else:
                 # Il browser dà a BlueView il suo cookie solo se ha lo stesso nome e lo stesso protocollo di Firewebbo
                 qui, sua = urlsplit(request.host_url), urlsplit(g.cornice)
@@ -1379,23 +1397,105 @@ def crea_app(cartella=None):
             nuova = request.form.get("nuova", "")
             if not check_password_hash(g.utente["password"], request.form.get("vecchia", "")):
                 flash("La password attuale è sbagliata.", "male")
-            elif len(nuova) < 10:
-                flash("La password nuova deve avere almeno 10 caratteri.", "male")
+            elif len(nuova) < utenti.MINIMA:
+                flash("La password nuova deve avere almeno {n} caratteri.", "male", n=utenti.MINIMA)
+            elif nuova == request.form.get("vecchia"):
+                flash("La password nuova è uguale a quella attuale.", "male")
             elif nuova != request.form.get("ripeti"):
                 flash("Le due password nuove sono diverse.", "male")
             else:
-                nuova = generate_password_hash(nuova)
-                db.scrivi("UPDATE utenti SET password=? WHERE id=?", nuova, g.utente["id"])
-                session["sigla"] = nuova[-16:]
-                flash("Password cambiata.", "bene")
+                db.scrivi("UPDATE utenti SET password=?, cambia=0 WHERE id=?", generate_password_hash(nuova), g.utente["id"])
+                utenti.chiudi_tutte(g.utente["id"], tranne=g.utente["sessione"])
+                db.registra(g.utente["nome"], "", "Password cambiata", N("la sua"))
+                flash("Password cambiata. Gli altri accessi aperti sono stati chiusi.", "bene")
             return redirect(url_for("account"))
-        return render_template("account.html", pagina="account")
+        return render_template("account.html", pagina="account", sessioni=utenti.aperte(g.utente["id"]))
+
+    @app.post("/account/sessioni")
+    def sessione_chiudi():
+        """Chiude un accesso, o tutti gli altri propri. Quelli degli altri utenti solo un amministratore."""
+        numero = request.form.get("numero", type=int)
+        if numero is None:
+            utenti.chiudi_tutte(g.utente["id"], tranne=g.utente["sessione"])
+            flash("Gli altri accessi sono chiusi.", "bene")
+        else:
+            s = db.riga("SELECT * FROM sessioni WHERE id=?", numero)
+            if s and s["utente"] != g.utente["id"] and not puo("utenti"):
+                abort(403)
+            db.scrivi("DELETE FROM sessioni WHERE id=?", numero)
+            flash("Accesso chiuso.", "bene")
+        return redirect(url_for("utenti" if request.form.get("torna") == "utenti" and puo("utenti") else "account"))
+
+    # ---------- utenti ----------
+    def pagina_utenti(**altro):
+        return render_template("utenti.html", pagina="utenti", elenco=db.righe("SELECT * FROM utenti ORDER BY nome"),
+                               sessioni=utenti.aperte(), **altro)
+
+    @app.get("/utenti", endpoint="utenti")
+    def utenti_elenco():
+        return pagina_utenti()
+
+    @app.post("/utenti/crea")
+    def utente_crea():
+        nome, ruolo = request.form.get("nome", "").strip(), request.form.get("ruolo", "")
+        if not utenti.NOME.fullmatch(nome) or ruolo not in utenti.RUOLI:
+            flash("Servono un ruolo e un nome: lettere, numeri e . _ - @, al massimo 40 caratteri.", "male")
+            return redirect(url_for("utenti"))
+        provvisoria = secrets.token_urlsafe(12)
+        try:
+            db.scrivi("INSERT INTO utenti (nome, password, ruolo, cambia) VALUES (?,?,?,1)", nome, generate_password_hash(provvisoria), ruolo)
+        except sqlite3.IntegrityError:
+            flash("C'è già un utente con questo nome.", "male")
+            return redirect(url_for("utenti"))
+        db.registra(g.utente["nome"], "", "Utente creato", f"{nome} ({ruolo})")
+        # Si mostra qui e basta: in un avviso finirebbe nel cookie, che è firmato ma non cifrato
+        return pagina_utenti(nuovo=nome, provvisoria=provvisoria)
+
+    @app.post("/utenti/<int:numero>/<azione>")
+    def utente_azione(numero, azione):
+        u = db.riga("SELECT * FROM utenti WHERE id=?", numero) or abort(404)
+        ruolo, provvisoria = request.form.get("ruolo", ""), None
+        if azione not in ("ruolo", "attiva", "disattiva", "password", "scollega", "elimina") or (azione == "ruolo" and ruolo not in utenti.RUOLI):
+            abort(404)
+        if numero == g.utente["id"]:
+            flash("Il tuo utente lo può cambiare solo un altro amministratore.", "male")
+            return redirect(url_for("utenti"))
+        # Un amministratore attivo deve restare sempre, anche se due si tolgono a vicenda nello stesso momento: lo decide il database
+        resta = " AND EXISTS (SELECT 1 FROM utenti WHERE id<>? AND ruolo='amministratore' AND attivo=1)"
+        with db.db() as con:
+            if azione == "ruolo":
+                fatto = con.execute("UPDATE utenti SET ruolo=? WHERE id=?" + resta, (ruolo, numero, numero)).rowcount
+            elif azione == "disattiva":
+                fatto = con.execute("UPDATE utenti SET attivo=0 WHERE id=?" + resta, (numero, numero)).rowcount
+            elif azione == "elimina":
+                fatto = con.execute("DELETE FROM utenti WHERE id=?" + resta, (numero, numero)).rowcount
+            elif azione == "attiva":
+                fatto = con.execute("UPDATE utenti SET attivo=1 WHERE id=?", (numero,)).rowcount
+            elif azione == "password":
+                provvisoria = secrets.token_urlsafe(12)
+                fatto = con.execute("UPDATE utenti SET password=?, cambia=1 WHERE id=?", (generate_password_hash(provvisoria), numero)).rowcount
+            else:
+                fatto = 1
+            if fatto and azione in ("disattiva", "elimina", "password", "scollega"):
+                con.execute("DELETE FROM sessioni WHERE utente=?", (numero,))
+        if not fatto:
+            flash("Deve restare almeno un amministratore attivo.", "male")
+            return redirect(url_for("utenti"))
+        fatto = {"ruolo": N("Ruolo cambiato"), "attiva": N("Utente riattivato"), "disattiva": N("Utente disattivato"),
+                 "password": N("Password reimpostata"), "scollega": N("Accessi chiusi"), "elimina": N("Utente eliminato")}[azione]
+        db.registra(g.utente["nome"], "", fatto, u["nome"] + (f" ({ruolo})" if azione == "ruolo" else ""))
+        if provvisoria:
+            return pagina_utenti(nuovo=u["nome"], provvisoria=provvisoria)
+        flash("{cosa}: {nome}.", "bene", cosa=T(fatto), nome=u["nome"])
+        return redirect(url_for("utenti"))
 
     @app.errorhandler(400)
+    @app.errorhandler(403)
     @app.errorhandler(404)
     @app.errorhandler(413)
     def errore(e):
         testo = {400: N("La pagina era aperta da troppo tempo. Torna indietro, ricaricala e riprova."),
+                 403: N("Il tuo ruolo non permette questa operazione: chiedi a un amministratore."),
                  404: N("Questa pagina non esiste."),
                  413: N("Quello che hai mandato è troppo grande.")}[e.code]
         return render_template("errore.html", testo=T(testo), pagina=""), e.code
@@ -1403,14 +1503,15 @@ def crea_app(cartella=None):
     # ---------- comandi da terminale ----------
     @app.cli.command("utente")
     def utente():
-        """Crea un utente, o ne cambia la password."""
+        """Crea un amministratore, oppure dà una password nuova a un utente e lo riattiva: è anche la via per rientrare."""
         import click
         nome = click.prompt(T("Nome")).strip()
-        password = click.prompt(T("Password (almeno 10 caratteri)"), hide_input=True, confirmation_prompt=True)
-        if not nome or len(password) < 10:
-            raise click.ClickException(T("Serve un nome, e una password di almeno 10 caratteri."))
-        db.scrivi("INSERT INTO utenti (nome, password) VALUES (?,?) "
-                  "ON CONFLICT(nome) DO UPDATE SET password=excluded.password", nome, generate_password_hash(password))
+        password = click.prompt(T("Password (almeno {n} caratteri)", n=utenti.MINIMA), hide_input=True, confirmation_prompt=True)
+        if not utenti.NOME.fullmatch(nome) or len(password) < utenti.MINIMA:
+            raise click.ClickException(T("Serve un nome (lettere, numeri e . _ - @), e una password di almeno {n} caratteri.", n=utenti.MINIMA))
+        db.scrivi("INSERT INTO utenti (nome, password, ruolo) VALUES (?,?,'amministratore') "
+                  "ON CONFLICT(nome) DO UPDATE SET password=excluded.password, attivo=1, cambia=0", nome, generate_password_hash(password))
+        utenti.chiudi_tutte(db.riga("SELECT id FROM utenti WHERE nome=?", nome)["id"])
         click.echo(T("Utente {nome} pronto.", nome=nome))
 
     return app

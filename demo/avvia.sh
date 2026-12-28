@@ -8,7 +8,7 @@ trap 'kill $(cat demo/lavoro/rete.pid) 2>/dev/null' EXIT
 from werkzeug.security import generate_password_hash
 from firewebbo import crea_app, db
 with crea_app().app_context():
-    db.scrivi("INSERT INTO utenti (nome, password) VALUES ('demo', ?)", generate_password_hash("demo-firewebbo"))
+    db.scrivi("INSERT INTO utenti (nome, password, ruolo) VALUES ('demo', ?, 'amministratore')", generate_password_hash("demo-firewebbo"))
     db.scrivi("INSERT INTO firewall (nome, host) VALUES ('Prova', 'demo.locale')")
 PY
 echo "http://${FIREWEBBO_INDIRIZZO:-127.0.0.1:8090}  utente demo, password demo-firewebbo"

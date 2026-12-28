@@ -5,7 +5,7 @@
 {% if d.geo %}{% set i = d.geo %}
 <div class="griglia">
 <section class="pannello largo8"><header><h2>{{ _('Regole per paese') }}</h2>{% if i.enabled %}<span class="stato bene">{{ icona('si') }}{{ _('Acceso') }}</span>{% else %}<span class="stato">{{ icona('no') }}{{ _('Spento') }}</span>{% endif %}</header><div class="dentro">
-  {% if i.enabled %}<p>{{ _h('Il paese si sceglie mentre crei una <a href="{p1}">regola</a> o <a href="{p2}">pubblichi una porta</a>, dalla parte di internet.', p1=url_for('regola_nuova', da='wan', a='fw'), p2=url_for('nat_nuova', tipo='porta')) }}</p>
+  {% if i.enabled %}{% if puo('nat_nuova') %}<p>{{ _h('Il paese si sceglie mentre crei una <a href="{p1}">regola</a> o <a href="{p2}">pubblichi una porta</a>, dalla parte di internet.', p1=url_for('regola_nuova', da='wan', a='fw'), p2=url_for('nat_nuova', tipo='porta')) }}</p>{% endif %}
   <details class="tendina sinistra"><summary class="bottone secondario">{{ _('Spegni') }}</summary><div><form class="chiedi" method="post" action="{{ url_for('geo_azione', azione='spegni') }}">{{ csrf_campo() }}<span>{{ _h('Le regole per paese restano scritte ma dopo Applica non valgono più: le porte aperte solo a un paese si chiudono, e <b>i paesi bloccati non sono più bloccati</b>.') }}</span><button class="pericolo">{{ _('Spegni il GeoIP') }}</button></form></div></details>
   {% else %}<p>{{ _('Acceso, nelle regole e nel NAT puoi scegliere da quali paesi accettare o bloccare il traffico.') }}</p>
   {% if i.rules %}<p class="avviso medio">{{ _('Regole per paese scritte: {p1}. Da spento non valgono: i paesi bloccati passano, le porte aperte solo a un paese sono chiuse.', p1=(i.rules|length)) }}</p>{% endif %}
