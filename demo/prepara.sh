@@ -51,6 +51,11 @@ echo 'config classification: trojan-activity,A Network Trojan was detected,1' > 
 A
 avviso() { echo "{\"timestamp\":\"$(date -d "$1 minutes ago" +%FT%T.000000%z)\",\"event_type\":\"alert\",\"src_ip\":\"$2\",\"dest_ip\":\"10.40.40.10\",\"dest_port\":80,\"proto\":\"TCP\",\"alert\":{\"action\":\"$3\",\"signature_id\":$4,\"signature\":\"$5\",\"category\":\"A Network Trojan was detected\",\"severity\":$6}}"; }
 { avviso 30 203.0.113.7 allowed 2900001 "ET EXPLOIT Prova grave" 1; avviso 20 203.0.113.7 blocked 2900001 "ET EXPLOIT Prova grave" 1; avviso 10 203.0.113.8 allowed 2900002 "ET SCAN <b>Prova</b> dubbia" 2; avviso 5 10.0.0.23 blocked 1100001 "firewallo: niente social [Facebook]" 3; } > "$D/var/log/firewallo/suricata/eve.json"
+# Gli strumenti di rete girano con un utente senza privilegi, che in questa rete isolata non esiste: qui si toglie solo quel passaggio
+cat > "$D/bin/setpriv" <<'A'
+#!/bin/bash
+while [[ "$1" = --* ]] ; do shift ; done ; exec "$@"
+A
 cat > "$D/bin/ssh" <<A
 #!/bin/bash
 [ ! -e "$D/spento" ] || { echo "ssh: connect to host demo port 22: Connection timed out" >&2; exit 255; }

@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo with context %}
+{% block titolo %}{{ _('Strumenti') }}{% endblock %}
+{% block contenuto %}
+{% if d.errore %}<section class="pannello"><p class="vuoto">{{ _('Gli strumenti tornano quando il firewall risponde.') }}</p></section>
+{% elif not d.tool %}<section class="pannello"><p class="vuoto">{{ _('Questo Firewallo non ha ancora gli strumenti di rete: aggiorna il pacchetto.') }}</p></section>
+{% else %}{% set c_e = ci_sono.get(quale) %}
+<div class="griglia"><nav class="pannello largo4" aria-label="{{ _('Strumenti') }}"><ul class="elenco-file">{% for k, x in strumenti.items() %}<li><a href="{{ url_for('strumenti_pagina', quale=k) }}"{% if k == quale %} class="qui" aria-current="page"{% endif %}>{{ _(x.titolo) }}<small>{{ _(x.cosa) }}</small></a></li>{% endfor %}</ul></nav>
+<section class="pannello largo8 strumento"><header><h2>{{ _(s.titolo) }}</h2><span class="nota">{{ _('Parte da {p1}', p1=fw.nome) }}</span></header><div class="dentro">
+{% if not c_e %}<p class="avviso medio">{{ _('Questo strumento non è nel Firewallo installato: aggiorna il pacchetto.') }}</p>
+{% elif not c_e.present %}<p class="avviso medio">{{ _('Sul firewall manca il programma che serve. Come root:') }}</p><pre class="uscita">apt install -y --no-install-recommends {{ c_e.package }}</pre>
+{% else %}
+  <form id="strumento" data-vista="{{ s.vista }}" data-avvia="{{ url_for('strumento_avvia', numero=fw.id, quale=quale) }}" data-prova="{{ url_for('strumento_leggi', numero=fw.id, prova='PROVA') }}">{{ csrf_campo() }}
+    {% for c in s.campi %}<label>{{ _(c.etichetta) }}{% set v = scritto.get(c.nome, c.valore) %}{% if c.tipo == 'scelta' %}<select name="{{ c.nome }}">{% for x, testo in c.scelte %}<option value="{{ x }}"{% if x == v %} selected{% endif %}>{{ _(testo) }}</option>{% endfor %}</select>
+      {% elif c.tipo == 'interfaccia' %}<select name="{{ c.nome }}">{% if not c.obbligo %}<option value="">{{ _('La strada normale') }}</option>{% endif %}{% for i in schede if i.presente %}<option{% if i.name == v %} selected{% endif %}>{{ i.name }}</option>{% endfor %}</select>
+      {% elif c.tipo == 'numero' %}<input name="{{ c.nome }}" type="number" min="{{ c.minimo }}" max="{{ c.massimo }}" value="{{ v }}"{% if c.obbligo %} required{% endif %}>
+      {% else %}<input class="mono" name="{{ c.nome }}" value="{{ v }}" placeholder="{{ c.esempio }}" maxlength="253" autocapitalize="none" spellcheck="false"{% if c.obbligo %} required{% endif %}>{% endif %}</label>
+    {% endfor %}<button>{{ _('Avvia') }}</button><button type="button" class="secondario" id="ferma" hidden>{{ _('Ferma la prova') }}</button></form>
+  {% if quale == 'iperf' %}<p class="nota">{{ _('Misura tra il firewall e quel server: per provare internet serve un server iperf3 su internet. Durante la prova la linea è piena.') }}</p>
+  {% elif quale == 'route' %}<p class="nota">{{ _('Dice la strada normale. Non conta le regole di traffico SD-WAN, che scelgono la linea connessione per connessione.') }}</p>
+  {% elif quale == 'dns' %}<p class="nota">{{ _('Se il server è diverso da quelli del firewall può non rispondere: di solito il firewall lascia uscire il DNS solo verso i suoi.') }}</p>{% endif %}
+  <p id="stato" role="status"></p><p class="numeri" id="numeri"></p><div id="esito"></div>
+  <pre class="uscita" id="uscita" tabindex="0" aria-label="{{ _('Risultato') }}"></pre>
+{% endif %}</div></section></div>
+<script src="{{ url_for('static', filename='strumenti.js') }}" defer></script>
+{% endif %}
+{% endblock %}

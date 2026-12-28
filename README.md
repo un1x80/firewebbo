@@ -69,6 +69,12 @@ obbligatorio per tutti, o lo toglie a chi è rimasto fuori. L'orologio di questo
 Se nessuno riesce più a entrare, `./avvia.sh utente` con un nome che c'è già gli dà una password nuova, lo riattiva e toglie il secondo fattore; con un nome nuovo
 crea un amministratore. Gli utenti che c'erano prima dei ruoli restano amministratori.
 
+## Strumenti
+
+**Strumenti** lancia dal firewall ping, traceroute, MTR, prova di velocità (iperf3), DNS, prova di una porta TCP, strada verso un indirizzo, vicini e
+connessioni aperte, con i risultati dal vivo. Li usano operatori e amministratori, e ogni avvio finisce in Operazioni. Serve un Firewallo con
+`firewallo-ctl tool`; i programmi che mancano sul firewall (`mtr-tiny`, `traceroute`, `iperf3`, `bind9-dnsutils`) li indica la pagina.
+
 ## Lingue
 
 Firewebbo parla italiano e inglese. Usa la lingua del browser; ognuno può cambiarla dalla pagina di accesso o dal menù

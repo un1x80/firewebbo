@@ -23,6 +23,7 @@ COSA_PUO = {"lettura": N("Vede tutto, tranne file e backup. Non cambia niente.")
             "amministratore": N("Tutto: anche rete, file, backup, firewall collegati, utenti e fermare il firewall.")}
 LIVELLO = {r: i for i, r in enumerate(RUOLI)}
 
+CONTINUE = {"traffico_live", "strumento_leggi"}      # le pagine le ripetono da sole: non sono attività di chi guarda
 SENZA_ACCESSO = {"static", "entra", "entra_codice", "cambia_lingua", "blueview_ritorno"}
 LETTURA = {"panoramica", "account", "esci", "sessione_chiudi", "attive", "blueview", "dos", "dpi", "firewall_collegati", "geo", "ips", "log", "secondo", "secondo_azione",
            "nat", "nat_traffico", "registro", "regole_inizio", "regole_zona", "regola_traffico", "rete", "rotte", "sdwan", "traffico_live",
@@ -30,6 +31,7 @@ LETTURA = {"panoramica", "account", "esci", "sessione_chiudi", "attive", "bluevi
 OPERATORE = {"applica", "conferma", "annulla", "salva", "aggiungi", "regola_libera", "regola_nuova", "regola_modifica", "porte", "sposta", "togli",
              "nat_modifica", "nat_nuova", "nat_pubblica", "nat_sposta", "nat_togli", "nat_uscita", "dos_salva", "dpi_azione", "geo_azione",
              "ips_azione", "rotta_aggiungi", "rotta_togli", "sdwan_interruttore", "sdwan_salva", "sdwan_azione", "sdwan_modifica", "sdwan_nuova",
+             "strumenti_pagina", "strumento_avvia", "strumento_leggi", "strumento_ferma",
              "siti_salva", "siti_azione", "siti_modifica", "siti_nuova", "versione_salva", "blueview_blocca", "traffico_regola"}
 # I file di Firewallo li esegue root: chi li scrive comanda la macchina, non solo le regole
 AMMINISTRATORE = {"backup", "backup_scarica", "backup_ripristina", "versione_ripristina", "file_inizio", "file", "ferma", "rete_salva",

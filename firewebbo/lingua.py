@@ -17,7 +17,10 @@ NOMI = {s: t.get("lingua", s) for s, t in TESTI.items()} | {"it": "Italiano"}
 
 # Quelli che usa pagina.js
 NELLA_PAGINA = ("Un momento…", "Togli log", "Aggiungi log", "Scrivi il nome, per esempio Italia", "Togli", "Scegli un paese dall'elenco",
-                "{p1} regole", "{n} di {tutte} regole", "Copiato", "Premi Ctrl+C", "adesso")
+                "{p1} regole", "{n} di {tutte} regole", "Copiato", "Premi Ctrl+C", "adesso", "In corso…", "Finito", "Finito con un errore", "Fermato", "Fermato: il risultato era troppo lungo",
+                "Fermato: tempo massimo raggiunto",                "Il firewall non risponde.", "Passaggio", "Indirizzo", "Persi", "Mandati", "Ultimo", "Medio", "Migliore", "Peggiore", "Risposte", "Velocità",
+                "Media", "Interfaccia", "Stato", "Protocollo", "Da", "A", "Byte", "Niente da mostrare.", "nessuna risposta",
+                "Aperta", "Chiusa: il computer c'è, ma rifiuta", "Nessuna risposta: filtrata o spento", "Non raggiungibile")
 
 
 def scelta():

@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 import firewebbo
-from firewebbo import db, lingua, qr, regole, utenti
+from firewebbo import db, lingua, qr, regole, strumenti, utenti
 from firewebbo.firewall import HOST, ErroreFirewall, Firewall, NonRaggiungibile, crea_chiave
 from werkzeug.security import generate_password_hash
 
@@ -400,7 +400,7 @@ class Pagine(unittest.TestCase):
         """Ogni modulo, mandato da chi non può: rifiutato, e il firewall non viene nemmeno chiamato."""
         _, lettura = self.altro("lea")
         _, operatore = self.altro("ugo", "operatore")
-        valori = {"zona": "lan2wan", "nome": "conf", "n": 1, "numero": 1, "tipo": "regola", "come": "reset", "azione": "togli"}
+        valori = {"zona": "lan2wan", "nome": "conf", "n": 1, "numero": 1, "tipo": "regola", "come": "reset", "azione": "togli", "quale": "ping", "prova": "ab12"}
         provati = 0
         with mock.patch("firewebbo.firewall.Firewall.esegui", side_effect=AssertionError("comando partito")):
             for r in self.app.url_map.iter_rules():
@@ -680,6 +680,57 @@ class Pagine(unittest.TestCase):
     def con_db_scrivi(self, sql, *valori):
         with self.app.app_context():
             db.scrivi(sql, *valori)
+
+    # ---------- strumenti ----------
+    def test_strumenti_comandi(self):
+        for quale, campi, atteso in (
+                ("ping", {"host": "1.1.1.1", "count": "5", "size": "", "from": "ens19"}, "ping 1.1.1.1 count 5 from ens19"),
+                ("mtr", {"host": "2001:db8::1"}, "mtr 2001:db8::1"), ("port", {"host": "debian.org", "port": "443"}, "port debian.org 443"),
+                ("iperf", {"host": "10.0.0.9", "port": "5201", "reverse": "reverse", "udp": "50"}, "iperf 10.0.0.9 port 5201 reverse udp 50"),
+                ("dns", {"name": "_dmarc.debian.org", "type": "TXT", "server": "9.9.9.9"}, "dns _dmarc.debian.org TXT 9.9.9.9"),
+                ("route", {"host": "8.8.8.8", "from": "10.0.0.5"}, "route 8.8.8.8 from 10.0.0.5"), ("neigh", {}, "neigh"), ("connections", {"port": "53"}, "connections port 53")):
+            self.assertEqual(" ".join(strumenti.comando(quale, campi)), atteso)
+        for quale, campi in (("ping", {}), ("ping", {"host": "-f"}), ("ping", {"host": "a b"}), ("ping", {"host": "a;id"}), ("ping", {"host": "a", "count": "101"}),
+                             ("ping", {"host": "a", "count": "-1"}), ("ping", {"host": "a", "from": "--x"}), ("iperf", {"host": "a", "udp": "5000"}), ("iperf", {"host": "a", "reverse": "x"}),
+                             ("dns", {"name": "a", "type": "AXFR"}), ("dns", {"name": "+trace"}), ("dns", {"name": "a", "server": "@x"}), ("route", {"host": "debian.org"}), ("port", {"host": "a"})):
+            with self.assertRaises(ValueError, msg=(quale, campi)):
+                strumenti.comando(quale, campi)
+
+    def test_strumenti(self):
+        chiesti = []
+
+        def finto(fw, *c, attesa=45):
+            chiesti.append(c)
+            if c[:2] == ("tool", "list"):
+                return {"tools": [{"name": n, "present": n != "mtr", "package": n + "-pacchetto"} for n in strumenti.STRUMENTI if n != "neigh"], "running": []}
+            if c[:2] == ("tool", "read"):
+                return {"id": "ab12", "tool": "ping", "running": False, "exit": 0, "size": 9, "truncated": False, "text": "<b>ciao</b>"}
+            return {"conf": {"conf": {}, "interfaces": []}, "tool": {"id": "ab12"}}.get(c[0], {}) if c[0] != "status" else vero(fw, *c)
+        vero = Firewall.esegui
+        with self.app.app_context():
+            n = db.riga("SELECT id FROM firewall WHERE nome='Prova'")["id"]
+        with mock.patch.object(Firewall, "esegui", finto):
+            self.assertIn('data-vista="ping"', self.pagina("/strumenti"))
+            self.assertIn("install -y --no-install-recommends mtr-pacchetto", self.pagina("/strumenti/mtr"))
+            self.assertIn("non è nel Firewallo", self.pagina("/strumenti/neigh"))
+            self.assertIn('value="192.0.2.5"', self.pagina("/strumenti/ping?host=192.0.2.5"))
+            self.assertEqual(self.c.get("/strumenti/boh").status_code, 404)
+            self.assertEqual(self.posta(self.c, f"/strumenti/{n}/ping/avvia", host="1.1.1.1", count="3").json, {"ok": True, "id": "ab12"})
+            self.assertEqual(chiesti[-1], ("tool", "start", "ping", "1.1.1.1", "count", "3"))
+            prima = len(chiesti)
+            self.assertEqual(self.posta(self.c, f"/strumenti/{n}/ping/avvia", host="-f").json, {"ok": False, "errore": "Controlla il campo «Indirizzo o nome»."})
+            self.assertEqual(len(chiesti), prima)
+            r = self.c.get(f"/strumenti/{n}/prova/ab12?da=4")
+            self.assertEqual((r.json["text"], r.json["running"], r.mimetype, r.headers.get("Set-Cookie")), ("<b>ciao</b>", False, "application/json", None))
+            self.assertEqual(chiesti[-1], ("tool", "read", "ab12", 4))
+            self.assertEqual(self.c.get(f"/strumenti/{n}/prova/--x").status_code, 404)
+            self.assertTrue(self.posta(self.c, f"/strumenti/{n}/prova/ab12/ferma").json["ok"])
+            self.assertIn("ping 1.1.1.1 count 3", self.pagina("/registro"))
+            _, c = self.altro("nic")
+            self.assertEqual([c.get(x).status_code for x in ("/strumenti", f"/strumenti/{n}/prova/ab12")], [403, 403])
+            self.assertEqual(self.posta(c, f"/strumenti/{n}/ping/avvia", host="1.1.1.1").status_code, 403)
+        with mock.patch.object(Firewall, "esegui", lambda fw, *c, **k: vero(fw, *c, **k) if c[0] != "tool" else (_ for _ in ()).throw(ErroreFirewall("usage: ..."))):
+            self.assertIn("aggiorna il pacchetto", self.pagina("/strumenti"))                 # Firewallo senza strumenti
 
     # ---------- secondo fattore ----------
     def adesso_vale(self, segreto, scarto=0):

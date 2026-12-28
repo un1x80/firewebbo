@@ -18,7 +18,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 from flask import flash as _flash
 
-from . import db, firewall, lingua, qr, regole, utenti
+from . import db, firewall, lingua, qr, regole, strumenti, utenti
 from .firewall import ErroreFirewall, Firewall, NonRaggiungibile
 from .lingua import N, T
 
@@ -78,10 +78,10 @@ def biglietto_blueview(chiave, fw_id, utente, lingua="it", durata=60, origine=""
 
 
 class Sessioni(SecureCookieSessionInterface):
-    """Le letture continue del traffico non riscrivono il cookie: terrebbero aperto l'accesso per sempre, e una risposta
+    """Le letture continue di traffico e strumenti non riscrivono il cookie: terrebbero aperto l'accesso per sempre, e una risposta
     arrivata tardi rimetterebbe la sessione di prima (messaggi e moduli appena salvati andrebbero persi)."""
     def should_set_cookie(self, app, session):
-        return request.endpoint != "traffico_live" and super().should_set_cookie(app, session)
+        return request.endpoint not in utenti.CONTINUE and super().should_set_cookie(app, session)
 
 
 def crea_app(cartella=None):
@@ -125,7 +125,7 @@ def crea_app(cartella=None):
         if request.endpoint == "static":
             return None
         if session.get("gettone"):
-            g.utente = utenti.di_chi(session["gettone"], conta=request.endpoint != "traffico_live")
+            g.utente = utenti.di_chi(session["gettone"], conta=request.endpoint not in utenti.CONTINUE)
         if request.method == "POST":
             atteso, dato = session.get("csrf", ""), request.form.get("csrf", "")
             if not atteso or not hmac.compare_digest(atteso.encode(), dato.encode()):
@@ -1279,6 +1279,62 @@ def crea_app(cartella=None):
         if agisci("Regole salvate per il riavvio", "", "save"):
             flash("Le regole attive sono salvate per il riavvio.", "bene")
         return indietro()
+
+    # ---------- strumenti ----------
+    # Una prova parte in sottofondo sul firewall e la pagina ne legge il testo a pezzi: la connessione SSH resta libera.
+    # Il firewall è nell'indirizzo: se intanto in un'altra scheda se ne sceglie un altro, questa continua con il suo.
+    def strumento_di(numero, quale):
+        fw = db.riga("SELECT * FROM firewall WHERE id=?", numero)
+        if not fw or quale not in strumenti.STRUMENTI:
+            abort(404)
+        return fw
+
+    @app.get("/strumenti")
+    @app.get("/strumenti/<quale>")
+    @serve_firewall
+    def strumenti_pagina(quale="ping"):
+        strumento_di(attuale()["id"], quale)
+        d = leggi(forse={"tool": ["tool", "list"]}, conf=["conf"])
+        ci_sono = {t["name"]: t for t in d["tool"]["tools"]} if d["tool"] else {}
+        return render_template("strumenti.html", pagina="strumenti", d=d, quale=quale, s=strumenti.STRUMENTI[quale], strumenti=strumenti.STRUMENTI,
+                               ci_sono=ci_sono, scritto=request.args, schede=regole.schede(d["conf"]) if d["conf"] else [])
+
+    @app.post("/strumenti/<int:numero>/<quale>/avvia")
+    def strumento_avvia(numero, quale):
+        fw = strumento_di(numero, quale)
+        try:
+            parole = strumenti.comando(quale, request.form)
+        except ValueError as e:
+            return jsonify(ok=False, errore=T("Controlla il campo «{campo}».", campo=T(str(e))))
+        try:
+            prova = collega(fw).esegui("tool", "start", *parole)["id"]
+        except ErroreFirewall as e:
+            db.registra(g.utente["nome"], fw["nome"], "Strumento avviato", f"{' '.join(parole)} — {e}", False)
+            return jsonify(ok=False, errore=T(str(e)))
+        db.registra(g.utente["nome"], fw["nome"], "Strumento avviato", " ".join(parole))
+        return jsonify(ok=True, id=prova)
+
+    @app.get("/strumenti/<int:numero>/prova/<prova>")
+    def strumento_leggi(numero, prova):
+        fw = db.riga("SELECT * FROM firewall WHERE id=?", numero)
+        if not fw or not strumenti.PROVA.fullmatch(prova):
+            abort(404)
+        try:
+            r = collega(fw).esegui("tool", "read", prova, max(0, request.args.get("da", 0, type=int)))
+        except ErroreFirewall as e:
+            return jsonify(ok=False, errore=T(str(e)))
+        return jsonify(ok=True, **{k: r[k] for k in ("running", "exit", "size", "text", "truncated")})
+
+    @app.post("/strumenti/<int:numero>/prova/<prova>/ferma")
+    def strumento_ferma(numero, prova):
+        fw = db.riga("SELECT * FROM firewall WHERE id=?", numero)
+        if not fw or not strumenti.PROVA.fullmatch(prova):
+            abort(404)
+        try:
+            collega(fw).esegui("tool", "stop", prova)
+        except ErroreFirewall as e:
+            return jsonify(ok=False, errore=T(str(e)))
+        return jsonify(ok=True)
 
     # ---------- registro ----------
     @app.get("/registro")
