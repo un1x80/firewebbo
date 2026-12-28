@@ -65,7 +65,11 @@ Gli altri utenti si creano da **Amministrazione → Utenti**: Firewebbo dà una 
 | Operatore | cambia regole, NAT, protezioni, rotte e SD-WAN, e le applica |
 | Amministratore | tutto: anche rete, file, backup, ritorno a una versione, firewall collegati, BlueView, utenti e fermare il firewall |
 
-Ruolo cambiato, utente disattivato o password reimpostata valgono subito, anche per chi è già dentro. Un accesso si chiude dopo un'ora
+Il ruolo vale su tutti i firewall, oppure **solo su alcuni**: in **Utenti** scegli **Solo alcuni firewall…** e, per ognuno, il ruolo o «Non lo vede».
+I firewall non assegnati per quell'utente non esistono: né nel menù, né nelle Operazioni, né scrivendo l'indirizzo a mano. Chi è amministratore solo di
+alcuni lì può fare tutto, anche file e backup, ma non aggiunge firewall e non gestisce gli utenti. Un firewall collegato in seguito va assegnato.
+
+Ruolo cambiato, firewall tolto, utente disattivato o password reimpostata valgono subito, anche per chi è già dentro. Un accesso si chiude dopo un'ora
 senza fare niente, e comunque dopo 12 ore; in **Account** ognuno vede i suoi e li può chiudere. Deve restare sempre un amministratore attivo.
 
 **Password:** almeno 15 caratteri, 10 con il secondo fattore, e non tra le più comuni (l'elenco è in `firewebbo/comuni.txt`: nessuna password esce

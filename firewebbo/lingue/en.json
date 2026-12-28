@@ -1055,5 +1055,15 @@
  "Chiusa: il computer c'è, ma rifiuta": "Closed: the computer is there, but refuses",
  "Nessuna risposta: filtrata o spento": "No answer: filtered or switched off",
  "Può essere questo firewall a fermare la prova: verso internet lascia uscire solo le porte aperte.": "This firewall itself may be stopping the test: towards the internet it only lets out the open ports.",
- "Apri la porta con una regola": "Open the port with a rule"
+ "Apri la porta con una regola": "Open the port with a rule",
+ "Su tutti i firewall": "On all firewalls",
+ "Solo alcuni firewall…": "Only some firewalls…",
+ "Ruolo su ogni firewall": "Role on each firewall",
+ "Non lo vede": "Cannot see it",
+ "Un firewall collegato in seguito non lo vede finché non glielo assegni. Aggiungere firewall e gestire gli utenti resta a chi è amministratore di tutti.": "They cannot see a firewall linked later until you assign it. Adding firewalls and managing users stays with those who are administrators of all of them.",
+ "Nessun firewall": "No firewall",
+ "Vedi solo questi firewall:": "You see these firewalls only:",
+ "Nessuno, per ora": "None, for now",
+ "Non hai ancora nessun firewall: chiedi a un amministratore di assegnartene uno.": "You have no firewall yet: ask an administrator to assign you one.",
+ "Scegli almeno un firewall e il ruolo su quello.": "Choose at least one firewall and the role on it."
 }

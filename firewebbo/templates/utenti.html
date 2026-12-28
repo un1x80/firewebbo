@@ -2,18 +2,21 @@
 {% from '_pezzi.html' import csrf_campo, icona, sessioni_aperte with context %}
 {% block titolo %}{{ _('Utenti') }}{% endblock %}
 {% macro comando(u, azione, testo, stile='testo') %}<form method="post" action="{{ url_for('utente_azione', numero=u.id, azione=azione) }}">{{ csrf_campo() }}<button class="{{ stile }}">{{ testo }}</button></form>{% endmacro %}
+{% macro scegli_ruolo(adesso='', suoi={}) %}<label>{{ _('Ruolo') }}<select name="ruolo"><optgroup label="{{ _('Su tutti i firewall') }}">{% for r, testo in RUOLI.items() %}<option value="{{ r }}"{% if r == adesso %} selected{% endif %}>{{ _(testo) }}</option>{% endfor %}</optgroup>{% if firewall_tutti %}<option value="{{ ALCUNI }}"{% if adesso == ALCUNI %} selected{% endif %}>{{ _('Solo alcuni firewall…') }}</option>{% endif %}</select></label>
+  <fieldset class="per-firewall"><legend>{{ _('Ruolo su ogni firewall') }}</legend>{% for f in firewall_tutti %}<label><span>{{ f.nome }}</span><select name="firewall_{{ f.id }}"><option value="">{{ _('Non lo vede') }}</option>{% for r, testo in RUOLI.items() %}<option value="{{ r }}"{% if suoi.get(f.id, ('', ''))[1] == r %} selected{% endif %}>{{ _(testo) }}</option>{% endfor %}</select></label>{% endfor %}
+    <p class="nota">{{ _('Un firewall collegato in seguito non lo vede finché non glielo assegni. Aggiungere firewall e gestire gli utenti resta a chi è amministratore di tutti.') }}</p></fieldset>{% endmacro %}
 {% block contenuto %}
 <div class="griglia">
 {% if provvisoria %}<section class="pannello largo12"><header><h2>{{ _('Password provvisoria per {p1}', p1=nuovo) }}</h2></header><div class="dentro">
   <p>{{ _('Dalla a chi userà questo utente: la vedi solo adesso. Al primo accesso dovrà sceglierne una sua.') }}</p>
   <div class="barra"><input class="mono" id="provvisoria" readonly value="{{ provvisoria }}" aria-label="{{ _('Password provvisoria') }}"><button type="button" class="secondario" data-copia="#provvisoria">{{ _('Copia') }}</button></div></div></section>{% endif %}
 <section class="pannello largo8"><header><h2>{{ _('Utenti') }}</h2></header><table><thead><tr><th>{{ _('Nome') }}</th><th>{{ _('Ruolo') }}</th><th>{{ _('Stato') }}</th><th>{{ _('Secondo fattore') }}</th><th>{{ _('Ultimo accesso') }}</th><th></th></tr></thead><tbody>
-  {% for u in elenco %}<tr><td><b>{{ u.nome }}</b></td><td>{{ _(RUOLI.get(u.ruolo, u.ruolo)) }}</td>
+  {% for u in elenco %}<tr><td><b>{{ u.nome }}</b></td><td>{% if u.ruolo == ALCUNI %}{% for nome, r in permessi.get(u.id, {}).values() %}<div>{{ nome }}: {{ _(RUOLI[r]) }}</div>{% else %}<span class="spia medio">{{ _('Nessun firewall') }}</span>{% endfor %}{% else %}{{ _(RUOLI.get(u.ruolo, u.ruolo)) }}{% endif %}</td>
     <td>{% if not u.attivo %}<span class="spia male">{{ _('Disattivato') }}</span>{% elif u.cambia %}<span class="spia medio">{{ _('Password da scegliere') }}</span>{% else %}<span class="spia bene">{{ _('Attivo') }}</span>{% endif %}</td>
     <td>{% if u.totp %}<span class="spia bene">{{ _('Attivo') }}</span>{% else %}<span class="spia medio">{{ _('Non attivo') }}</span>{% endif %}</td>
     <td>{{ u.entrato|quando if u.entrato else _('Mai') }}</td>
-    <td class="fine-riga">{% if u.id == utente.id %}<span class="nota">{{ _('Sei tu') }}</span>{% else %}<details class="tendina"><summary class="bottone secondario">{{ _('Gestisci') }}{{ icona('giu') }}</summary><div>
-      <form class="chiedi" method="post" action="{{ url_for('utente_azione', numero=u.id, azione='ruolo') }}">{{ csrf_campo() }}<label>{{ _('Ruolo') }}<select name="ruolo">{% for r, testo in RUOLI.items() %}<option value="{{ r }}"{% if r == u.ruolo %} selected{% endif %}>{{ _(testo) }}</option>{% endfor %}</select></label><button class="secondario">{{ _('Cambia ruolo') }}</button></form>
+    <td class="fine-riga">{% if u.id == utente.id %}<span class="nota">{{ _('Sei tu') }}</span>{% else %}<details class="tendina larga"><summary class="bottone secondario">{{ _('Gestisci') }}{{ icona('giu') }}</summary><div>
+      <form class="chiedi" method="post" action="{{ url_for('utente_azione', numero=u.id, azione='ruolo') }}">{{ csrf_campo() }}{{ scegli_ruolo(u.ruolo, permessi.get(u.id, {})) }}<button class="secondario">{{ _('Cambia ruolo') }}</button></form>
       {{ comando(u, 'password', _('Reimposta la password')) }}{% if u.totp %}{{ comando(u, 'fattore', _('Togli il secondo fattore')) }}{% endif %}{{ comando(u, 'scollega', _('Chiudi i suoi accessi')) }}
       {% if u.attivo %}{{ comando(u, 'disattiva', _('Disattiva')) }}{% else %}{{ comando(u, 'attiva', _('Riattiva')) }}{% endif %}
       <details class="nota"><summary>{{ _('Elimina') }}</summary><p>{{ _('Eliminare «{p1}»? Quello che ha fatto resta nelle Operazioni.', p1=u.nome) }}</p>{{ comando(u, 'elimina', _('Elimina'), 'pericolo') }}</details></div></details>{% endif %}</td></tr>{% endfor %}</tbody></table>
@@ -22,7 +25,7 @@
     <div><button class="secondario">{{ _('Rendilo facoltativo') if obbligo else _('Rendilo obbligatorio') }}</button></div></form></section>
 <section class="pannello largo4"><header><h2>{{ _('Nuovo utente') }}</h2></header><form class="dentro" method="post" action="{{ url_for('utente_crea') }}">{{ csrf_campo() }}
   <label>{{ _('Nome') }}<input name="nome" required maxlength="40" autocomplete="off"></label>
-  <label>{{ _('Ruolo') }}<select name="ruolo">{% for r, testo in RUOLI.items() %}<option value="{{ r }}">{{ _(testo) }}</option>{% endfor %}</select></label>
+  {{ scegli_ruolo() }}
   <ul class="nota ruoli">{% for r, testo in RUOLI.items() %}<li><b>{{ _(testo) }}</b><br>{{ _(COSA_PUO[r]) }}</li>{% endfor %}</ul>
   <div><button>{{ _('Crea utente') }}</button></div></form></section>
 <section class="pannello largo12"><header><h2>{{ _('Accessi aperti') }}</h2><span class="nota">{{ _("Si chiudono da soli dopo un'ora senza fare niente, e comunque dopo 12 ore") }}</span></header>{{ sessioni_aperte(sessioni, 'utenti') }}</section>

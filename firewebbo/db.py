@@ -21,6 +21,8 @@ CREATE TABLE IF NOT EXISTS sessioni (          -- accessi aperti: gettone è l'i
     id INTEGER PRIMARY KEY AUTOINCREMENT, gettone TEXT NOT NULL UNIQUE, utente INTEGER NOT NULL, creata INTEGER NOT NULL, vista INTEGER NOT NULL,
     indirizzo TEXT NOT NULL, programma TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS recupero (utente INTEGER NOT NULL, codice TEXT NOT NULL);   -- impronte dei codici di recupero
+CREATE TABLE IF NOT EXISTS permessi (          -- chi ha il ruolo "alcuni": su quali firewall, e con quale ruolo
+    utente INTEGER NOT NULL, firewall INTEGER NOT NULL, ruolo TEXT NOT NULL, PRIMARY KEY (utente, firewall));
 CREATE TABLE IF NOT EXISTS impostazioni (nome TEXT PRIMARY KEY, valore TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS accessi_falliti (quando INTEGER NOT NULL, indirizzo TEXT NOT NULL);
 """

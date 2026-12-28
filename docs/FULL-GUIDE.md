@@ -264,7 +264,16 @@ In **Administration → Users** create one user per person. Firewebbo shows a te
 | Operator | people who manage the rules | change rules, NAT, protections and SD-WAN, and apply them |
 | Administrator | people who manage everything | also network, files, backups, linked firewalls, users and stopping the firewall |
 
-The role applies to all the linked firewalls. On the same page you can make the second factor mandatory. Who did what is in **Logs and reports → Operations**.
+The role can apply to all the firewalls, or only to some. For example, for the person who looks after the Leeds site:
+
+1. In **Role** choose **Only some firewalls…**.
+2. For `fw-leeds` choose **Operator**, for `fw-london` leave **Cannot see it**.
+3. Press **Create user**.
+
+That person sees `fw-leeds` only: for them the other firewall does not exist. Someone who is administrator of some firewalls only can do everything there, but
+cannot add firewalls or manage users. A firewall linked later must be assigned by hand.
+
+On the same page you can make the second factor mandatory. Who did what is in **Logs and reports → Operations**.
 
 ## 9. Updates and backups
 

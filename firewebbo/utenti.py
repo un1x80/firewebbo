@@ -1,6 +1,7 @@
 """Chi può fare cosa, e gli accessi aperti.
 
-Tre ruoli, ognuno può quello che può il precedente. Una pagina che non è in questi elenchi è degli amministratori:
+Tre ruoli, ognuno può quello che può il precedente. Valgono su tutti i firewall, oppure chi ha "alcuni" ne ha uno per ogni firewall
+assegnato (tabella permessi) e gli altri non li vede. Una pagina che non è in questi elenchi è degli amministratori di tutto:
 se ci si dimentica di aggiungerla, resta chiusa.
 """
 import base64
@@ -21,6 +22,7 @@ RUOLI = {"lettura": N("Sola lettura"), "operatore": N("Operatore"), "amministrat
 COSA_PUO = {"lettura": N("Vede tutto, tranne file e backup. Non cambia niente."),
             "operatore": N("Cambia regole, NAT, protezioni e SD-WAN, e le applica."),
             "amministratore": N("Tutto: anche rete, file, backup, firewall collegati, utenti e fermare il firewall.")}
+ALCUNI = "alcuni"                     # nella colonna ruolo di utenti: da solo non dà nessun permesso
 LIVELLO = {r: i for i, r in enumerate(RUOLI)}
 
 CONTINUE = {"traffico_live", "strumento_leggi"}      # le pagine le ripetono da sole: non sono attività di chi guarda
@@ -35,7 +37,11 @@ OPERATORE = {"applica", "conferma", "annulla", "salva", "aggiungi", "regola_libe
              "siti_salva", "siti_azione", "siti_modifica", "siti_nuova", "versione_salva", "blueview_blocca", "traffico_regola"}
 # I file di Firewallo li esegue root: chi li scrive comanda la macchina, non solo le regole
 AMMINISTRATORE = {"backup", "backup_scarica", "backup_ripristina", "versione_ripristina", "file_inizio", "file", "ferma", "rete_salva",
-                  "firewall_aggiungi", "firewall_azione", "blueview_collega", "blueview_conferma", "utenti", "utente_crea", "utente_azione", "fattore_obbligo"}
+                  "blueview_collega", "blueview_conferma"}
+# Non sono di un firewall solo: servono amministratori di tutto
+DI_TUTTO = {"firewall_aggiungi", "firewall_azione", "utenti", "utente_crea", "utente_azione", "fattore_obbligo"}
+# Il firewall è il numero nell'indirizzo, non quello scelto
+NELL_INDIRIZZO = {"traffico_live", "strumento_avvia", "strumento_leggi", "strumento_ferma", "firewall_azione"}
 
 FERMO, MASSIMO = 3600, 12 * 3600      # secondi: un accesso si chiude dopo un'ora senza fare niente, e comunque dopo dodici
 NOME = re.compile(r"[\w.@-]{1,40}")
@@ -52,8 +58,35 @@ def serve(pagina, posta=False, azione=None):
     return "lettura" if pagina in LETTURA else "operatore" if pagina in OPERATORE else "amministratore"
 
 
-def basta(utente, ruolo):
-    return bool(utente) and LIVELLO.get(utente["ruolo"], -1) >= LIVELLO[ruolo]
+def di_tutto(pagina, azione=None):
+    """Una pagina che riguarda tutti i firewall, o Firewebbo: il ruolo su un firewall non conta."""
+    return pagina not in LETTURA | OPERATORE | AMMINISTRATORE and not (pagina == "firewall_azione" and azione == "scegli")
+
+
+def basta(ruolo, minimo):
+    return LIVELLO.get(ruolo, -1) >= LIVELLO[minimo]
+
+
+def firewall_di(utente):
+    """I firewall che un utente può vedere, ognuno con il suo ruolo in "mio_ruolo"."""
+    if utente["ruolo"] == ALCUNI:
+        return db.righe("SELECT firewall.*, permessi.ruolo AS mio_ruolo FROM firewall JOIN permessi ON permessi.firewall=firewall.id "
+                        "WHERE permessi.utente=? ORDER BY nome", utente["id"])
+    return db.righe("SELECT *, ? AS mio_ruolo FROM firewall ORDER BY nome", utente["ruolo"])
+
+
+def permessi():
+    """Per ogni utente con "alcuni": {firewall: (nome, ruolo)}."""
+    tutti = {}
+    for r in db.righe("SELECT permessi.*, nome FROM permessi JOIN firewall ON firewall.id=permessi.firewall ORDER BY nome"):
+        tutti.setdefault(r["utente"], {})[r["firewall"]] = (r["nome"], r["ruolo"])
+    return tutti
+
+
+def assegna(con, utente, scelti):
+    """Sostituisce i firewall di un utente. Se intanto un firewall è stato scollegato, non resta niente per chi prenderà il suo numero."""
+    con.execute("DELETE FROM permessi WHERE utente=?", (utente,))
+    con.executemany("INSERT INTO permessi (utente, firewall, ruolo) SELECT ?, id, ? FROM firewall WHERE id=?", [(utente, r, f) for f, r in scelti.items()])
 
 
 # ---------- password ----------

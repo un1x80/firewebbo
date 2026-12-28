@@ -264,7 +264,16 @@ In **Amministrazione → Utenti** crea un utente per ogni persona. Firewebbo mos
 | Operatore | chi gestisce le regole | cambia regole, NAT, protezioni e SD-WAN, e le applica |
 | Amministratore | chi gestisce tutto | anche rete, file, backup, firewall collegati, utenti e fermare il firewall |
 
-Il ruolo vale su tutti i firewall collegati. Dalla stessa pagina puoi rendere obbligatorio il secondo fattore. Chi ha fatto cosa è in
+Il ruolo può valere su tutti i firewall, oppure solo su alcuni. Per esempio, a chi segue la sede di Firenze:
+
+1. In **Ruolo** scegli **Solo alcuni firewall…**.
+2. Per `fw-firenze` scegli **Operatore**, per `fw-perugia` lascia **Non lo vede**.
+3. Premi **Crea utente**.
+
+Quella persona vede solo `fw-firenze`: l'altro firewall per lei non esiste. Chi è amministratore solo di alcuni firewall lì può fare tutto, ma non aggiunge
+firewall e non gestisce gli utenti. Un firewall collegato in seguito va assegnato a mano.
+
+Dalla stessa pagina puoi rendere obbligatorio il secondo fattore. Chi ha fatto cosa è in
 **Log e rapporti → Operazioni**.
 
 ## 9. Aggiornamenti e backup

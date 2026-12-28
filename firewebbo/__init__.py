@@ -106,16 +106,35 @@ def crea_app(cartella=None):
                                  _=lingua.html, _h=lingua.html_ricco, LINGUA=lingua.scelta, LINGUE=lingua.NOMI,
                                  TESTI_JS=lambda: {t: T(t) for t in lingua.NELLA_PAGINA})
 
-    def puo(pagina, posta=False, azione=None):
-        """Chi guarda può aprire questa pagina, o mandarle un modulo? Nei modelli serve a non mostrare quello che non può fare."""
-        return utenti.basta(g.get("utente"), utenti.serve(pagina, posta, azione))
+    def visibili():
+        """I firewall di chi guarda: gli altri per lui non esistono."""
+        if "visibili" not in g:
+            g.visibili = utenti.firewall_di(g.utente) if g.get("utente") else []
+        return g.visibili
+
+    def il_firewall(numero):
+        return next((f for f in visibili() if f["id"] == numero), None) or abort(404)
+
+    def puo(pagina, posta=False, azione=None, fw=None):
+        """Chi guarda può aprire questa pagina, o mandarle un modulo, sul firewall fw o su quello scelto? Nei modelli serve a non mostrare
+        quello che non può fare."""
+        if not g.get("utente"):
+            return False
+        fw = fw or attuale()
+        if utenti.di_tutto(pagina, azione):
+            ruolo = g.utente["ruolo"]
+        elif fw:
+            ruolo = fw["mio_ruolo"]
+        else:                                      # nessun firewall da vedere: restano il proprio account e le pagine vuote
+            ruolo = "lettura" if g.utente["ruolo"] == utenti.ALCUNI else g.utente["ruolo"]
+        return utenti.basta(ruolo, utenti.serve(pagina, posta, azione))
 
     def apribile(indirizzo):
         """Come puo, da un indirizzo già scritto."""
         pagina, argomenti = app.url_map.bind("").match(urlsplit(indirizzo).path)
         return puo(pagina, azione=argomenti.get("azione"))
 
-    app.jinja_env.globals.update(puo=puo, apribile=apribile, RUOLI=utenti.RUOLI, COSA_PUO=utenti.COSA_PUO)
+    app.jinja_env.globals.update(puo=puo, apribile=apribile, RUOLI=utenti.RUOLI, COSA_PUO=utenti.COSA_PUO, ALCUNI=utenti.ALCUNI)
     app.jinja_env.filters["programma"] = utenti.programma
 
     # ---------- accesso ----------
@@ -140,16 +159,18 @@ def crea_app(cartella=None):
             return redirect(url_for("account"))
         if not g.utente["cambia"] and not g.utente["totp"] and request.endpoint not in ("secondo", "secondo_azione", "esci") and utenti.obbligatorio():
             return redirect(url_for("secondo"))
-        if not puo(request.endpoint, request.method == "POST", (request.view_args or {}).get("azione")):
+        di = request.view_args or {}
+        fw = il_firewall(di["numero"]) if request.endpoint in utenti.NELL_INDIRIZZO else None
+        if not puo(request.endpoint, request.method == "POST", di.get("azione"), fw):
             abort(403)
         return None
 
     @app.context_processor
     def comuni():
         session.setdefault("csrf", secrets.token_hex(16))
-        elenco = db.righe("SELECT * FROM firewall ORDER BY nome") if g.get("utente") else []
-        return {"csrf": session["csrf"], "utente": g.get("utente"), "firewall_tutti": elenco, "fw": attuale(),
-                "adesso": int(time.time())}
+        fw = attuale()
+        return {"csrf": session["csrf"], "utente": g.get("utente"), "firewall_tutti": visibili(), "fw": fw,
+                "ruolo": fw["mio_ruolo"] if fw else g.utente["ruolo"] if g.get("utente") else "", "adesso": int(time.time())}
 
     @app.after_request
     def intestazioni(r):
@@ -253,8 +274,7 @@ def crea_app(cartella=None):
         if not g.get("utente"):
             return None
         if "fw" not in g:
-            g.fw = (db.riga("SELECT * FROM firewall WHERE id=?", session.get("firewall", 0))
-                    or db.riga("SELECT * FROM firewall ORDER BY nome LIMIT 1"))
+            g.fw = next((f for f in visibili() if f["id"] == session.get("firewall")), None) or next(iter(visibili()), None)
         return g.fw
 
     def collega(fw):
@@ -365,7 +385,7 @@ def crea_app(cartella=None):
     @app.get("/traffico/<int:numero>")
     def traffico_live(numero):
         """Contatori delle interfacce per il Centro di controllo. Il firewall è nell'indirizzo: in un'altra scheda se ne può scegliere un altro."""
-        fw = db.riga("SELECT host FROM firewall WHERE id=?", numero) or abort(404)
+        fw = il_firewall(numero)
         try:
             interfacce, quando = firewall.contatori(fw["host"])
         except NonRaggiungibile:
@@ -1285,8 +1305,8 @@ def crea_app(cartella=None):
     # Una prova parte in sottofondo sul firewall e la pagina ne legge il testo a pezzi: la connessione SSH resta libera.
     # Il firewall è nell'indirizzo: se intanto in un'altra scheda se ne sceglie un altro, questa continua con il suo.
     def strumento_di(numero, quale):
-        fw = db.riga("SELECT * FROM firewall WHERE id=?", numero)
-        if not fw or quale not in strumenti.STRUMENTI:
+        fw = il_firewall(numero)
+        if quale not in strumenti.STRUMENTI:
             abort(404)
         return fw
 
@@ -1317,8 +1337,8 @@ def crea_app(cartella=None):
 
     @app.get("/strumenti/<int:numero>/prova/<prova>")
     def strumento_leggi(numero, prova):
-        fw = db.riga("SELECT * FROM firewall WHERE id=?", numero)
-        if not fw or not strumenti.PROVA.fullmatch(prova):
+        fw = il_firewall(numero)
+        if not strumenti.PROVA.fullmatch(prova):
             abort(404)
         try:
             r = collega(fw).esegui("tool", "read", prova, max(0, request.args.get("da", 0, type=int)))
@@ -1328,8 +1348,8 @@ def crea_app(cartella=None):
 
     @app.post("/strumenti/<int:numero>/prova/<prova>/ferma")
     def strumento_ferma(numero, prova):
-        fw = db.riga("SELECT * FROM firewall WHERE id=?", numero)
-        if not fw or not strumenti.PROVA.fullmatch(prova):
+        fw = il_firewall(numero)
+        if not strumenti.PROVA.fullmatch(prova):
             abort(404)
         try:
             collega(fw).esegui("tool", "stop", prova)
@@ -1345,7 +1365,9 @@ def crea_app(cartella=None):
         if quali == "accessi" and puo("utenti"):
             voci = db.righe("SELECT * FROM registro WHERE firewall='' ORDER BY id DESC LIMIT 200")
         elif quali == "tutti" or not fw:
-            quali, voci = "tutti", db.righe("SELECT * FROM registro WHERE firewall<>'' ORDER BY id DESC LIMIT 200")
+            # Chi vede tutto trova anche i firewall scollegati, gli altri solo i loro
+            quali, voci = "tutti", db.righe("SELECT * FROM registro WHERE firewall<>'' AND (? OR firewall IN (SELECT value FROM json_each(?))) ORDER BY id DESC LIMIT 200",
+                                            g.utente["ruolo"] != utenti.ALCUNI, json.dumps([f["nome"] for f in visibili()]))
         else:
             quali, voci = "", db.righe("SELECT * FROM registro WHERE firewall=? ORDER BY id DESC LIMIT 200", fw["nome"])
         return render_template("registro.html", pagina="registro", quali=quali, voci=voci)
@@ -1372,12 +1394,14 @@ def crea_app(cartella=None):
 
     @app.post("/firewall/<int:numero>/<azione>")
     def firewall_azione(numero, azione):
-        fw = db.riga("SELECT * FROM firewall WHERE id=?", numero) or abort(404)
+        fw = il_firewall(numero)
         if azione == "scegli":
             session["firewall"] = numero
             return redirect(url_for("panoramica"))
         if azione == "togli":
-            db.scrivi("DELETE FROM firewall WHERE id=?", numero)
+            with db.db() as con:                   # insieme: il prossimo firewall può prendere lo stesso numero
+                con.execute("DELETE FROM permessi WHERE firewall=?", (numero,))
+                con.execute("DELETE FROM firewall WHERE id=?", (numero,))
             db.registra(g.utente["nome"], fw["nome"], "Firewall scollegato", N("le sue regole non cambiano"))
             return redirect(url_for("firewall_collegati"))
         abort(404)
@@ -1420,7 +1444,7 @@ def crea_app(cartella=None):
                 flash("Id non valido: è l'id del firewall in firewalls.json di BlueView (lettere, numeri, - e _)", "male")
             elif bid and not dove.startswith("https://"):
                 flash("L'accesso senza password vuole BlueView in https", "male")
-            elif bid and (altro := next((f for f in db.righe("SELECT * FROM firewall WHERE id<>?", fw["id"]) if f["blueview_id"] != bid
+            elif bid and (altro := next((f for f in visibili() if f["id"] != fw["id"] and f["blueview_id"] != bid
                                          and variabile(f["blueview_id"]) == variabile(bid)), None)):
                 flash(T("«{p1}» e «{p2}» ({p3}) userebbero la stessa chiave: controlla di aver scritto l'id, non il nome.",
                         p1=bid, p2=altro["blueview_id"], p3=altro["nome"]), "male")
@@ -1446,7 +1470,7 @@ def crea_app(cartella=None):
                 qui, sua = urlsplit(request.host_url), urlsplit(g.cornice)
                 altrove = (qui.scheme, qui.hostname) != (sua.scheme, sua.hostname)
         # Di solito BlueView è uno solo: per un firewall nuovo si propone l'indirizzo degli altri
-        proposto = fw["blueview"] or next((f["blueview"] for f in db.righe("SELECT blueview FROM firewall WHERE blueview_id<>'' ORDER BY id")), "")
+        proposto = fw["blueview"] or next((f["blueview"] for f in visibili() if f["blueview_id"]), "")
         return render_template("blueview.html", pagina="blueview", altrove=altrove, sorgente=sorgente, origine=origine, proposto=proposto,
                                variabile=variabile(fw["blueview_id"]), spostato=bool(fw["blueview_origine"]) and fw["blueview_origine"] != mia_origine())
 
@@ -1486,7 +1510,8 @@ def crea_app(cartella=None):
         if request.method == "GET":
             return render_template("blueview_conferma.html", pagina="blueview")
         atteso, dati = session.pop("abbina", None), {k: request.form.get(k, "")[:200] for k in ("state", "id", "key", "error")}
-        fw = atteso and db.riga("SELECT * FROM firewall WHERE id=?", atteso["firewall"])
+        # Il firewall è quello della richiesta: intanto se ne può essere scelto un altro, o avere perso il ruolo
+        fw = atteso and next((f for f in visibili() if f["id"] == atteso["firewall"] and puo("blueview_conferma", fw=f)), None)
         if not fw or atteso["scade"] < time.time() or not hmac.compare_digest(atteso["stato"].encode(), dati["state"].encode()):
             flash("Richiesta scaduta o non riconosciuta: premi di nuovo Collega.", "male")
         elif dati["error"]:
@@ -1604,7 +1629,15 @@ def crea_app(cartella=None):
     # ---------- utenti ----------
     def pagina_utenti(**altro):
         return render_template("utenti.html", pagina="utenti", elenco=db.righe("SELECT * FROM utenti ORDER BY nome"),
-                               sessioni=utenti.aperte(), obbligo=utenti.obbligatorio(), **altro)
+                               sessioni=utenti.aperte(), obbligo=utenti.obbligatorio(), permessi=utenti.permessi(), **altro)
+
+    def ruolo_scelto():
+        """Il ruolo scritto nel modulo, i firewall se sono solo alcuni, e come si scrive nel registro. None se manca qualcosa."""
+        ruolo = request.form.get("ruolo", "")
+        if ruolo != utenti.ALCUNI:
+            return (ruolo, {}, ruolo) if ruolo in utenti.RUOLI else None
+        scelti = {f["id"]: r for f in visibili() if (r := request.form.get(f"firewall_{f['id']}")) in utenti.RUOLI}
+        return (ruolo, scelti, ", ".join(f"{f['nome']}: {scelti[f['id']]}" for f in visibili() if f["id"] in scelti)) if scelti else None
 
     @app.get("/utenti", endpoint="utenti")
     def utenti_elenco():
@@ -1623,34 +1656,45 @@ def crea_app(cartella=None):
 
     @app.post("/utenti/crea")
     def utente_crea():
-        nome, ruolo = request.form.get("nome", "").strip(), request.form.get("ruolo", "")
-        if not utenti.NOME.fullmatch(nome) or ruolo not in utenti.RUOLI:
+        nome, scelto = request.form.get("nome", "").strip(), ruolo_scelto()
+        if not scelto and request.form.get("ruolo") == utenti.ALCUNI:
+            flash("Scegli almeno un firewall e il ruolo su quello.", "male")
+            return redirect(url_for("utenti"))
+        if not utenti.NOME.fullmatch(nome) or not scelto:
             flash("Servono un ruolo e un nome: lettere, numeri e . _ - @, al massimo 40 caratteri.", "male")
             return redirect(url_for("utenti"))
         provvisoria = secrets.token_urlsafe(12)
         try:
-            db.scrivi("INSERT INTO utenti (nome, password, ruolo, cambia) VALUES (?,?,?,1)", nome, generate_password_hash(provvisoria), ruolo)
+            with db.db() as con:
+                numero = con.execute("INSERT INTO utenti (nome, password, ruolo, cambia) VALUES (?,?,?,1)", (nome, generate_password_hash(provvisoria), scelto[0])).lastrowid
+                utenti.assegna(con, numero, scelto[1])
         except sqlite3.IntegrityError:
             flash("C'è già un utente con questo nome.", "male")
             return redirect(url_for("utenti"))
-        db.registra(g.utente["nome"], "", "Utente creato", f"{nome} ({ruolo})")
+        db.registra(g.utente["nome"], "", "Utente creato", f"{nome} ({scelto[2]})")
         # Si mostra qui e basta: in un avviso finirebbe nel cookie, che è firmato ma non cifrato
         return pagina_utenti(nuovo=nome, provvisoria=provvisoria)
 
     @app.post("/utenti/<int:numero>/<azione>")
     def utente_azione(numero, azione):
         u = db.riga("SELECT * FROM utenti WHERE id=?", numero) or abort(404)
-        ruolo, provvisoria = request.form.get("ruolo", ""), None
-        if azione not in ("ruolo", "attiva", "disattiva", "password", "fattore", "scollega", "elimina") or (azione == "ruolo" and ruolo not in utenti.RUOLI):
+        scelto, provvisoria = ruolo_scelto() if azione == "ruolo" else None, None
+        if azione not in ("ruolo", "attiva", "disattiva", "password", "fattore", "scollega", "elimina") or (
+                azione == "ruolo" and not scelto and request.form.get("ruolo") != utenti.ALCUNI):
             abort(404)
         if numero == g.utente["id"]:
             flash("Il tuo utente lo può cambiare solo un altro amministratore.", "male")
+            return redirect(url_for("utenti"))
+        if azione == "ruolo" and not scelto:
+            flash("Scegli almeno un firewall e il ruolo su quello.", "male")
             return redirect(url_for("utenti"))
         # Un amministratore attivo deve restare sempre, anche se due si tolgono a vicenda nello stesso momento: lo decide il database
         resta = " AND EXISTS (SELECT 1 FROM utenti WHERE id<>? AND ruolo='amministratore' AND attivo=1)"
         with db.db() as con:
             if azione == "ruolo":
-                fatto = con.execute("UPDATE utenti SET ruolo=? WHERE id=?" + resta, (ruolo, numero, numero)).rowcount
+                fatto = con.execute("UPDATE utenti SET ruolo=? WHERE id=?" + resta, (scelto[0], numero, numero)).rowcount
+                if fatto:
+                    utenti.assegna(con, numero, scelto[1])
             elif azione == "disattiva":
                 fatto = con.execute("UPDATE utenti SET attivo=0 WHERE id=?" + resta, (numero, numero)).rowcount
             elif azione == "elimina":
@@ -1665,6 +1709,8 @@ def crea_app(cartella=None):
             if fatto and azione in ("fattore", "elimina"):
                 con.execute("UPDATE utenti SET totp='', totp_nuovo='' WHERE id=?", (numero,))
                 con.execute("DELETE FROM recupero WHERE utente=?", (numero,))
+            if fatto and azione == "elimina":
+                utenti.assegna(con, numero, {})
             if fatto and azione in ("disattiva", "elimina", "password", "fattore", "scollega"):
                 con.execute("DELETE FROM sessioni WHERE utente=?", (numero,))
         if not fatto:
@@ -1672,7 +1718,7 @@ def crea_app(cartella=None):
             return redirect(url_for("utenti"))
         fatto = {"ruolo": N("Ruolo cambiato"), "attiva": N("Utente riattivato"), "disattiva": N("Utente disattivato"),
                  "password": N("Password reimpostata"), "scollega": N("Accessi chiusi"), "fattore": N("Secondo fattore tolto"), "elimina": N("Utente eliminato")}[azione]
-        db.registra(g.utente["nome"], "", fatto, u["nome"] + (f" ({ruolo})" if azione == "ruolo" else ""))
+        db.registra(g.utente["nome"], "", fatto, u["nome"] + (f" ({scelto[2]})" if azione == "ruolo" else ""))
         if provvisoria:
             return pagina_utenti(nuovo=u["nome"], provvisoria=provvisoria)
         flash("{cosa}: {nome}.", "bene", cosa=T(fatto), nome=u["nome"])

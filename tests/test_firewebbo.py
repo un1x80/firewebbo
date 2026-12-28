@@ -392,9 +392,12 @@ class Pagine(unittest.TestCase):
         return c.post(dove, data={"csrf": gettone, **campi})
 
     def test_ogni_pagina_ha_un_ruolo(self):
-        elenchi = (utenti.SENZA_ACCESSO, utenti.LETTURA, utenti.OPERATORE, utenti.AMMINISTRATORE)
+        elenchi = (utenti.SENZA_ACCESSO, utenti.LETTURA, utenti.OPERATORE, utenti.AMMINISTRATORE, utenti.DI_TUTTO)
         self.assertEqual(sorted(r for e in elenchi for r in e), sorted({r.endpoint for r in self.app.url_map.iter_rules()}))
         self.assertEqual(utenti.serve("pagina_dimenticata"), "amministratore")
+        self.assertTrue(utenti.di_tutto("pagina_dimenticata"))
+        # il numero nell'indirizzo è un firewall, tranne per gli utenti: se no non verrebbe controllato
+        self.assertEqual({r.endpoint for r in self.app.url_map.iter_rules() if "numero" in r.arguments}, utenti.NELL_INDIRIZZO | {"utente_azione"})
 
     def test_ruoli_su_ogni_comando(self):
         """Ogni modulo, mandato da chi non può: rifiutato, e il firewall non viene nemmeno chiamato."""
@@ -440,6 +443,143 @@ class Pagine(unittest.TestCase):
                         coda.append(x)
             self.assertEqual(vietati, [], ruolo)
             self.assertGreater(len(aperte), 15)
+
+    def alcuni(self, nome, **ruoli):
+        """Un utente con un ruolo su qualche firewall, già entrato, e i numeri di Prova, Beta e Gamma."""
+        with self.app.app_context():
+            for f in ("Beta", "Gamma"):
+                if not db.riga("SELECT 1 FROM firewall WHERE nome=?", f):
+                    self.addCleanup(self.con_db_scrivi, "DELETE FROM firewall WHERE id=?", db.scrivi("INSERT INTO firewall (nome, host) VALUES (?,?)", f, f"{f.lower()}.locale"))
+            numeri = {f["nome"]: f["id"] for f in db.righe("SELECT * FROM firewall")}
+        n, c = self.altro(nome, "alcuni")
+        self.assertIn("Ruolo cambiato", self.manda(f"/utenti/{n}/ruolo", ruolo="alcuni", **{f"firewall_{numeri[k]}": r for k, r in ruoli.items()}).get_data(as_text=True))
+        self.addCleanup(self.con_db_scrivi, "DELETE FROM permessi WHERE utente=?", n)
+        return n, c, numeri
+
+    def scegli(self, c, numero):
+        return self.posta(c, f"/firewall/{numero}/scegli").status_code
+
+    def test_alcuni_firewall_gli_altri_non_esistono(self):
+        n, c, f = self.alcuni("pia", Prova="amministratore", Beta="lettura")
+        with self.app.app_context():
+            for nome in ("Prova", "Beta", "Gamma"):
+                db.registra("ada", nome, "Regole applicate", f"fatto-su-{nome}")
+        visto = ""
+        self.scegli(c, f["Prova"])
+        for dove in ("/", "/firewall", "/registro", "/registro?quali=tutti", "/registro?quali=accessi", "/account", "/blueview", "/strumenti"):
+            r = c.get(dove)
+            self.assertEqual(r.status_code, 200, dove)
+            visto += r.get_data(as_text=True)
+        self.assertIn("fatto-su-Beta", visto)
+        self.assertNotIn("Gamma", visto)
+        self.assertNotIn("gamma.locale", visto)
+        g = f["Gamma"]
+        with mock.patch("firewebbo.firewall.Firewall.esegui", side_effect=AssertionError("comando partito")), \
+                mock.patch("firewebbo.firewall.contatori", side_effect=AssertionError("letto")):
+            for dove in (f"/traffico/{g}", f"/strumenti/{g}/prova/ab12"):
+                self.assertEqual(c.get(dove).status_code, 404, dove)
+            for dove in (f"/firewall/{g}/scegli", f"/strumenti/{g}/ping/avvia", f"/strumenti/{g}/prova/ab12/ferma"):
+                self.assertEqual(self.posta(c, dove).status_code, 404, dove)
+            # Beta la vede, ma da lì non lancia niente; e il numero nell'indirizzo conta più di quello scelto
+            self.assertEqual(self.posta(c, f"/strumenti/{f['Beta']}/ping/avvia").status_code, 403)
+            self.assertEqual(c.get(f"/strumenti/{f['Beta']}/prova/ab12").status_code, 403)
+        with c.session_transaction() as s:                      # un numero rimasto nella sessione non basta
+            s["firewall"] = g
+        self.assertNotIn("Gamma", c.get("/account").get_data(as_text=True))
+
+    def test_alcuni_firewall_il_ruolo_cambia_con_il_firewall(self):
+        n, c, f = self.alcuni("rea", Prova="amministratore", Beta="lettura", Gamma="operatore")
+        attesi = {"Prova": (200, 200), "Beta": (403, 403), "Gamma": (200, 403)}
+        with mock.patch("firewebbo.firewall.Firewall.apri", side_effect=NonRaggiungibile("spento")):
+            for nome, codici in attesi.items():
+                self.assertEqual(self.scegli(c, f[nome]), 302)
+                self.assertEqual((c.get("/regole/nuova").status_code, c.get("/backup").status_code), codici, nome)
+                self.assertEqual("Sola lettura</span>" in c.get("/").get_data(as_text=True), nome == "Beta")
+            self.scegli(c, f["Beta"])
+            self.assertEqual(self.posta(c, "/regole/lan2wan/aggiungi", proto="tcp", porta="1", azione="accept").status_code, 403)
+        # Amministratore di un firewall: utenti e firewall collegati restano di chi amministra tutto
+        self.scegli(c, f["Prova"])
+        for dove, campi in (("/utenti/crea", {"nome": "zed", "ruolo": "amministratore"}), (f"/utenti/{n}/ruolo", {"ruolo": "amministratore"}), ("/utenti/secondo-fattore", {}),
+                            ("/firewall/aggiungi", {"nome": "Y", "host": "192.0.2.9"}), (f"/firewall/{f['Prova']}/togli", {})):
+            self.assertEqual(self.posta(c, dove, **campi).status_code, 403, dove)
+        self.assertEqual(c.get("/utenti").status_code, 403)
+        p = c.get("/firewall").get_data(as_text=True)
+        self.assertNotIn("/togli", p)
+        self.assertNotIn("ssh-ed25519", p)
+        self.assertEqual(self.posta(c, "/regole/lan2wan/aggiungi", proto="tcp", porta="8282", azione="accept", nome="di rea").status_code, 302)
+        self.assertIn("di rea", self.file("lan2wan"))
+
+    def test_alcuni_firewall_tolto_vale_subito(self):
+        n, c, f = self.alcuni("noa", Prova="operatore", Beta="lettura")
+        self.assertEqual(self.scegli(c, f["Prova"]), 302)
+        self.manda(f"/utenti/{n}/ruolo", ruolo="alcuni", **{f"firewall_{f['Beta']}": "lettura"})
+        self.assertEqual(c.get(f"/traffico/{f['Prova']}").status_code, 404)
+        self.assertEqual(c.get("/regole/nuova").status_code, 403)
+        self.assertNotIn("Prova", c.get("/firewall").get_data(as_text=True))
+        # senza scegliere niente non cambia niente, e i valori strani non contano
+        for campi in ({}, {f"firewall_{f['Prova']}": "capo"}, {"firewall_999": "amministratore"}):
+            self.assertIn("almeno un firewall", self.manda(f"/utenti/{n}/ruolo", ruolo="alcuni", **campi).get_data(as_text=True))
+        self.assertEqual(c.get("/firewall").status_code, 200)
+        # scollegato il suo ultimo firewall resta senza, anche se uno nuovo ne prende il numero
+        self.manda(f"/firewall/{f['Gamma']}/togli")
+        self.manda(f"/firewall/{f['Beta']}/togli")
+        with self.app.app_context():
+            db.scrivi("INSERT INTO firewall (id, nome, host) VALUES (?, 'Nuovo', 'nuovo.locale')", f["Beta"])
+        self.addCleanup(self.con_db_scrivi, "DELETE FROM firewall WHERE nome='Nuovo'")
+        r = c.get("/", follow_redirects=True)
+        self.assertIn("Non hai ancora nessun firewall", r.get_data(as_text=True))
+        self.assertNotIn("Nuovo", r.get_data(as_text=True))
+        for dove in ("/account", "/registro", "/blueview", "/regole", "/log", "/firewall", "/account/secondo"):
+            self.assertIn(c.get(dove).status_code, (200, 302), dove)
+        self.assertEqual(c.get("/backup").status_code, 403)
+        # e da tutti: di nuovo ogni firewall, senza permessi vecchi in giro
+        self.manda(f"/utenti/{n}/ruolo", ruolo="lettura")
+        self.assertIn("Nuovo", c.get("/firewall").get_data(as_text=True))
+        with self.app.app_context():
+            self.assertIsNone(db.riga("SELECT 1 FROM permessi WHERE utente=?", n))
+
+    def test_alcuni_firewall_utente_nuovo(self):
+        _, _, f = self.alcuni("eli", Beta="lettura")
+        self.assertIn("almeno un firewall", self.manda("/utenti/crea", nome="tea", ruolo="alcuni").get_data(as_text=True))
+        p = self.manda("/utenti/crea", nome="tea", ruolo="alcuni", **{f"firewall_{f['Gamma']}": "operatore"}).get_data(as_text=True)
+        self.assertIn("<div>Gamma: Operatore</div>", p)
+        self.assertIn("tea (Gamma: operatore)", self.pagina("/registro?quali=accessi"))
+        with self.app.app_context():
+            n = db.riga("SELECT id FROM utenti WHERE nome='tea'")["id"]
+        self.assertIn("Utente eliminato", self.manda(f"/utenti/{n}/elimina").get_data(as_text=True))
+        with self.app.app_context():
+            self.assertIsNone(db.riga("SELECT 1 FROM permessi WHERE utente=?", n))
+
+    def test_alcuni_firewall_nessun_link_vietato(self):
+        _, c, f = self.alcuni("ari", Prova="amministratore", Beta="lettura")
+        self.scegli(c, f["Prova"])
+        aperte, coda = set(), ["/"]
+        while coda:
+            dove = coda.pop()
+            r = c.get(dove, follow_redirects=True)
+            self.assertNotIn(r.status_code, (403, 404), dove)
+            for x in re.findall(r'<a (?![^>]*hidden)[^>]*href="(/[^"#]*)"', r.get_data(as_text=True)):
+                x = x.replace("&amp;", "&")
+                forma = re.sub(r"\d+", "0", x.split("?")[0])
+                if not x.startswith("/static") and forma not in aperte:
+                    aperte.add(forma)
+                    coda.append(x)
+        self.assertGreater(len(aperte), 20)
+
+    def test_alcuni_firewall_consenso_di_blueview(self):
+        """Il consenso vale per il firewall della richiesta: se intanto il ruolo lì è cambiato, la chiave non si salva."""
+        n, c, f = self.alcuni("ode", Prova="amministratore", Beta="amministratore")
+        for ruolo, salvata in (("operatore", ""), ("amministratore", "k" * 43)):
+            self.manda(f"/utenti/{n}/ruolo", ruolo="alcuni", **{f"firewall_{f['Prova']}": "amministratore", f"firewall_{f['Beta']}": "amministratore"})
+            self.scegli(c, f["Beta"])
+            self.assertEqual(self.posta(c, "/blueview/collega", indirizzo="https://bv.example").status_code, 200)
+            with c.session_transaction() as s:
+                stato = s["abbina"]["stato"]
+            self.scegli(c, f["Prova"])
+            self.manda(f"/utenti/{n}/ruolo", ruolo="alcuni", **{f"firewall_{f['Prova']}": "amministratore", f"firewall_{f['Beta']}": ruolo})
+            self.posta(c, "/blueview/conferma", state=stato, id="beta", key="k" * 43)
+            with self.app.app_context():
+                self.assertEqual(db.riga("SELECT blueview_chiave FROM firewall WHERE id=?", f["Beta"])[0], salvata)
 
     def test_sola_lettura_non_vede_la_chiave_di_blueview(self):
         with self.app.app_context():
