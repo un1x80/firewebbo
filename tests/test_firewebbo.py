@@ -606,6 +606,11 @@ class Pagine(unittest.TestCase):
         self.manda("/dos")                                                                    # tutto spento
         self.assertNotIn("dos_", self.applica())
 
+    def test_come_collegare(self):
+        p = self.pagina("/firewall")
+        self.assertRegex(p, r'id="riga-chiave"[^>]*>restrict,command=.*firewallo-ctl --json.* ssh-ed25519 \S+ firewebbo</textarea>')
+        self.assertIn('data-copia="#riga-chiave">Copia</button>', p)
+
     def test_chi_supera_i_limiti_dos(self):
         vero, risposta = Firewall.esegui, {}
 

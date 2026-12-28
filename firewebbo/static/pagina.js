@@ -25,6 +25,14 @@ document.addEventListener("submit", (e) => {
 });
 // Tornando indietro col browser i bottoni restano come li ha lasciati: si ricarica
 addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+// Copia il testo di un campo. Gli appunti ci sono solo in https o su localhost: altrimenti si usa il modo vecchio
+document.querySelectorAll("[data-copia]").forEach((b) => b.addEventListener("click", async () => {
+  const campo = document.querySelector(b.dataset.copia), prima = b.dataset.prima ??= b.textContent;
+  let fatto = true;
+  try { await navigator.clipboard.writeText(campo.value); } catch { campo.select(); fatto = document.execCommand("copy"); }
+  b.textContent = fatto ? T("Copiato") : T("Premi Ctrl+C");
+  setTimeout(() => { b.textContent = prima; }, 2500);
+}));
 // Log dal vivo: si ricarica da sola, ma non mentre si scrive nei filtri
 const vivo = document.querySelector("[data-ricarica]");
 if (vivo) setInterval(() => {

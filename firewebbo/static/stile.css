@@ -55,6 +55,7 @@ button.testo { background: none; border: 0; padding: 4px 0; font-weight: 400; co
 .pannello { background: var(--pannello); border: 1px solid var(--linea); border-radius: 3px; min-width: 0; }
 .pannello > header { display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-bottom: 1px solid var(--linea); background: var(--testa); } .pannello > header > :last-child:not(h2) { margin-left: auto; }
 .dentro { padding: 14px 16px 16px; display: grid; gap: 13px; align-content: start; }
+.passi { display: grid; gap: 14px; padding-left: 20px; } .passi textarea, .passi pre { display: block; margin: 7px 0; } .passi pre { padding: 8px 10px; background: var(--campo); border: 1px solid var(--linea); border-radius: 3px; overflow-x: auto; }
 .griglia { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; } .largo4 { grid-column: span 4; } .largo5 { grid-column: span 5; } .largo6 { grid-column: span 6; } .largo7 { grid-column: span 7; } .largo8 { grid-column: span 8; } .largo12 { grid-column: 1 / -1; }
 .fondo { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 
