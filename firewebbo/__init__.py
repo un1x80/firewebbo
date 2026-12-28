@@ -189,7 +189,8 @@ def crea_app(cartella=None):
                 return redirect(url_for("entra_codice"))
             rifiutato(trovato, N("password sbagliata") if trovato and trovato["attivo"] else N("utente disattivato") if trovato else N("nome sconosciuto"))
             flash("Nome o password sbagliati.", "male")
-        return render_template("entra.html", vuoto=not db.righe("SELECT 1 FROM utenti LIMIT 1"))
+        return render_template("entra.html", vuoto=not db.righe("SELECT 1 FROM utenti LIMIT 1"),
+                               crea_utente="./docker.sh utente" if os.environ.get("FIREWEBBO_CONTAINER") else "./avvia.sh utente")
 
     def rifiutato(u, perche):
         """Il nome solo se esiste: chi sbaglia casella ci scrive la password, e finirebbe nel registro."""

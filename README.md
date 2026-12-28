@@ -17,7 +17,15 @@ Si collega in SSH ed esegue `firewallo-ctl`.
 Fa partire un Firewallo vero in una rete isolata di questo PC (serve la cartella `../firewallo-27`).
 Utente `demo`, password `demo-firewebbo-prova`.
 
-## Usarla
+## Installarla con Docker
+
+    git clone https://github.com/un1x80/firewebbo.git && cd firewebbo
+    ./docker.sh
+
+Fa qualche domanda, crea il primo utente e dice l'indirizzo https da aprire. Backup, aggiornamento, certificato e problemi:
+[docs/INSTALLAZIONE.md](docs/INSTALLAZIONE.md) ([English](docs/INSTALL.md)).
+
+## Usarla senza Docker
 
     ./avvia.sh utente     # crea il primo utente, amministratore
     ./avvia.sh            # http://127.0.0.1:8090
@@ -37,7 +45,7 @@ le singole connessioni. File e backup fino a 64 KB.
 Verso ogni firewall tiene una connessione SSH sola, per tutte le pagine e tutti gli utenti, e la chiude dopo due minuti senza comandi.
 Solo Conferma ne apre una nuova, apposta: così si è sicuri che con le regole in prova si entra ancora.
 
-Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https (nginx, Caddy) e avviala con
+Ascolta solo su questo PC. Per usarla dalla rete installala con Docker, che ha già https, oppure mettile davanti un proxy https (nginx, Caddy) e avviala con
 `FIREWEBBO_HTTPS=1`: senza https le password passano in chiaro.
 
 Il proxy deve passare l'indirizzo di chi si collega in `X-Forwarded-For` (Caddy lo fa da solo): serve per il registro degli accessi e per
@@ -123,10 +131,11 @@ su ogni computer da cui si apre Firewebbo:
 | `/blueview` | mostra [BlueView](https://github.com/un1x80/BlueView) in una cornice. È un programma a parte: ogni firewall ha il suo indirizzo. Con l'**id del firewall in BlueView** Firewebbo entra senza password (biglietto firmato con una chiave condivisa, valido una volta per 60 secondi; BlueView in https, sola lettura, solo quel firewall): si collega con il consenso dato in BlueView (sopra), o a mano: allora la pagina mostra cosa aggiungere a `.env` e `firewalls.json` di BlueView. Senza l'id BlueView chiede il suo accesso. Dalla cornice BlueView può proporre un blocco (IP, connessione, dispositivo verso internet): si apre `/blueview/blocca`: scegli cosa bloccare e la catena giusta (quella dove BlueView ha visto il traffico, es. `wan2fw` per un IP che bussa al firewall, `lan2wan` per una destinazione su internet), poi si apre l'editor della regola già compilato, con "In cima alla catena"; salvi e applichi come le altre |
 | `firewebbo/regole.py` | traduce le regole nft in campi da mostrare |
 | `firewebbo/db.py` | SQLite: utenti, firewall collegati, registro |
+| `docker.sh`, `Dockerfile`, `compose.yml`, `docker/` | installazione con Docker |
 | `dati/` | database, chiave SSH e segreti: **non va pubblicata** e va nei backup |
 
 Le regole non si copiano nel database: si leggono ogni volta dal firewall, così il menù di Firewallo e la web
-vedono le stesse cose. Ogni comando apre una connessione SSH nuova: se le regole in prova chiudono fuori Firewebbo,
+vedono le stesse cose. La conferma usa sempre una connessione SSH nuova: se le regole in prova chiudono fuori Firewebbo,
 la conferma non può arrivare e dopo 60 secondi tornano quelle di prima.
 
 ## Prove

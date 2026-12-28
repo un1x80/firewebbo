@@ -1,0 +1,6 @@
+# Nell'immagine entra solo il programma: mai dati/, che ha chiave SSH e database
+*
+!firewebbo
+!requirements.txt
+!docker
+**/__pycache__

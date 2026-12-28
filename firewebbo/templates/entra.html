@@ -3,7 +3,7 @@
 <body class="ingresso"><main>
   <div class="marchio"><img src="{{ url_for('static', filename='icona.svg') }}" alt="" width="40" height="40"><span>Fire<b>webbo</b><small>Firewallo UI</small></span></div>
   {% for tipo, testo in get_flashed_messages(with_categories=true) %}<p class="avviso {{ tipo }}" role="alert">{{ testo }}</p>{% endfor %}
-  {% if vuoto %}<p class="avviso medio">{{ _h("Non c'è ancora nessun utente. Dal terminale: <code>./avvia.sh utente</code>") }}</p>{% endif %}
+  {% if vuoto %}<p class="avviso medio">{{ _h("Non c'è ancora nessun utente. Dal terminale: <code>{p1}</code>", p1=crea_utente) }}</p>{% endif %}
   <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ _('Nome') }}<input name="nome" required autofocus autocomplete="username"></label>
     <label>{{ _('Password') }}<input type="password" name="password" required autocomplete="current-password"></label>

@@ -681,6 +681,13 @@ class Pagine(unittest.TestCase):
         with self.app.app_context():
             db.scrivi(sql, *valori)
 
+    def test_primo_utente_dice_il_comando_giusto(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = firewebbo.crea_app(d).test_client()
+            self.assertIn("./avvia.sh utente", c.get("/entra").text)
+            with mock.patch.dict(os.environ, FIREWEBBO_CONTAINER="1"):
+                self.assertIn("./docker.sh utente", c.get("/entra").text)
+
     # ---------- strumenti ----------
     def test_strumenti_comandi(self):
         for quale, campi, atteso in (

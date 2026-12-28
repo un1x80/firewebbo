@@ -1,0 +1,14 @@
+# https davanti a Firewebbo. I valori arrivano da .env (vedi docs/INSTALLAZIONE.md)
+{
+	admin off
+	skip_install_trust
+	auto_https disable_redirects
+	# Se si entra con l'IP il browser non dice il nome del server: usa comunque questo certificato
+	default_sni {$FIREWEBBO_NOME}
+}
+
+https://{$FIREWEBBO_NOME}:{$FIREWEBBO_PORTA} {
+	tls {$FIREWEBBO_TLS}
+	encode gzip
+	reverse_proxy 127.0.0.1:{$FIREWEBBO_PORTA_INTERNA}
+}

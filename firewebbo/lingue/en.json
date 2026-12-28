@@ -158,7 +158,7 @@
  "Permesso": "Allowed",
  "Sperimentale, solo IPv4. Riconosce i siti dal nome: DNS su HTTPS, ECH e VPN possono aggirarlo.": "Experimental, IPv4 only. It recognizes sites by name: DNS over HTTPS, ECH and VPNs can get around it.",
  "Entra · Firewebbo, Firewallo UI": "Sign in · Firewebbo, Firewallo UI",
- "Non c'è ancora nessun utente. Dal terminale: <code>./avvia.sh utente</code>": "There are no users yet. From the terminal: <code>./avvia.sh utente</code>",
+ "Non c'è ancora nessun utente. Dal terminale: <code>{p1}</code>": "There are no users yet. From the terminal: <code>{p1}</code>",
  "Password": "Password",
  "Errore · Firewebbo": "Error · Firewebbo",
  "Qualcosa non va": "Something went wrong",

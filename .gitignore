@@ -2,3 +2,6 @@
 __pycache__/
 dati/
 demo/lavoro/
+.env
+firewebbo-*.tar.gz
+firewebbo-ca.crt
