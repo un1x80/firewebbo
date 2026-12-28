@@ -128,6 +128,7 @@ if (modulo) {
         const [detto, tipo] = r.truncated ? [T("Fermato: il risultato era troppo lungo"), "medio"] : prova.fermata ? [T("Fermato"), "medio"]
           : r.exit === 124 && modulo.dataset.vista !== "porta" ? [T("Fermato: tempo massimo raggiunto"), "medio"] : r.exit && modulo.dataset.vista !== "porta" ? [T("Finito con un errore"), "male"] : [T("Finito"), "bene"];
         dici(detto, tipo);
+        if (posto("fallita")) posto("fallita").hidden = !r.exit || prova.fermata || /refused/.test(testo);          // chi rifiuta ha risposto: il pacchetto è uscito
         if (r.exit && !posto("uscita").textContent) posto("uscita").textContent = testo;
         break;
       }
@@ -138,6 +139,7 @@ if (modulo) {
 
   modulo.addEventListener("submit", async (e) => {
     e.preventDefault(); e.stopImmediatePropagation();
+    if (posto("fallita")) posto("fallita").hidden = true;
     libero(false); ferma.hidden = true; dici(T("In corso…"), "medio");
     for (const x of ["numeri", "esito", "uscita"]) posto(x).replaceChildren();
     let r;

@@ -711,6 +711,8 @@ class Pagine(unittest.TestCase):
             n = db.riga("SELECT id FROM firewall WHERE nome='Prova'")["id"]
         with mock.patch.object(Firewall, "esegui", finto):
             self.assertIn('data-vista="ping"', self.pagina("/strumenti"))
+            self.assertIn('id="fallita" hidden', self.pagina("/strumenti/port"))
+            self.assertNotIn('id="fallita"', self.pagina("/strumenti/ping"))
             self.assertIn("install -y --no-install-recommends mtr-pacchetto", self.pagina("/strumenti/mtr"))
             self.assertIn("non è nel Firewallo", self.pagina("/strumenti/neigh"))
             self.assertIn('value="192.0.2.5"', self.pagina("/strumenti/ping?host=192.0.2.5"))

@@ -20,6 +20,7 @@
   {% elif quale == 'route' %}<p class="nota">{{ _('Dice la strada normale. Non conta le regole di traffico SD-WAN, che scelgono la linea connessione per connessione.') }}</p>
   {% elif quale == 'dns' %}<p class="nota">{{ _('Se il server è diverso da quelli del firewall può non rispondere: di solito il firewall lascia uscire il DNS solo verso i suoi.') }}</p>{% endif %}
   <p id="stato" role="status"></p><p class="numeri" id="numeri"></p><div id="esito"></div>
+  {% if quale in ('iperf', 'port') %}<p class="nota" id="fallita" hidden>{{ _('Può essere questo firewall a fermare la prova: verso internet lascia uscire solo le porte aperte.') }} <a href="{{ url_for('regola_nuova', da='fw', a='wan') }}">{{ _('Apri la porta con una regola') }}</a></p>{% endif %}
   <pre class="uscita" id="uscita" tabindex="0" aria-label="{{ _('Risultato') }}"></pre>
 {% endif %}</div></section></div>
 <script src="{{ url_for('static', filename='strumenti.js') }}" defer></script>
