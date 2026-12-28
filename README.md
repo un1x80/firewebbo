@@ -1,7 +1,14 @@
 # Firewebbo – Firewallo UI
 
 Interfaccia web per [Firewallo](https://github.com/un1x80/firewallo), da tenere **fuori** dal firewall.
-Si collega in SSH ed esegue `firewallo-ctl`: serve Firewallo 27.1 o successivo.
+Si collega in SSH ed esegue `firewallo-ctl`.
+
+**Sul firewall serve:**
+
+- Firewallo 27.1 o successivo;
+- `prometheus-node-exporter`, per il traffico in diretta delle interfacce nel Centro di controllo (porta TCP 9100, aperta solo al computer
+  con Firewebbo). È lo stesso che usa BlueView. Se manca, il Centro di controllo mostra i comandi per installarlo e prepara la regola
+  per la porta; il resto di Firewebbo funziona lo stesso.
 
 ## Provarla senza un firewall
 
@@ -40,6 +47,17 @@ Per aggiungere una lingua copia `firewebbo/lingue/en.json` in `firewebbo/lingue/
 e traduci la parte destra di ogni riga. `{p1}` e gli altri nomi tra graffe, `<b>` e `<code>` restano come sono.
 Per controllare che non manchi niente: `.venv/bin/python -m unittest tests/test_lingue.py`.
 
+## Collegare BlueView
+
+In Firewebbo apri **BlueView**, scrivi il suo indirizzo https e premi **Collega**. Si apre BlueView: entra come amministratore, controlla
+il firewall e premi **Consenti**. Torni in Firewebbo già collegato, senza file da modificare né riavvii. Va fatto una volta per ogni firewall.
+Per scollegare: in Firewebbo **BlueView**, **Impostazioni**, **Scollega**; per ritirare il permesso, in BlueView **Gestione**,
+**Applicazioni collegate**.
+
+La chiave la crea BlueView e torna dopo il `#` dell'indirizzo, che il browser non manda ai server: non finisce nei log. Il permesso vale per
+l'indirizzo con cui hai aperto Firewebbo: `127.0.0.1` e `localhost` sono due indirizzi diversi.
+Con un BlueView che non ha ancora la pagina `/pair` resta **Collega a mano**.
+
 ## BlueView: errore di certificato nella cornice
 
 La cornice di BlueView la apre il browser, non Firewebbo: per questo in Firewebbo non c'è una spunta per ignorare il certificato.
@@ -64,7 +82,7 @@ su ogni computer da cui si apre Firewebbo:
 |---|---|
 | `firewebbo/__init__.py` | pagine, accesso, operazioni |
 | `firewebbo/firewall.py` | collegamento SSH |
-| `/blueview` | mostra [BlueView](https://github.com/un1x80/BlueView) in una cornice. È un programma a parte: ogni firewall ha il suo indirizzo. Con l'**id del firewall in BlueView** Firewebbo entra senza password (biglietto firmato con una chiave condivisa, valido una volta per 60 secondi; BlueView in https, sola lettura, solo quel firewall): la pagina mostra cosa aggiungere a `.env` e `firewalls.json` di BlueView. Senza l'id BlueView chiede il suo accesso. Dalla cornice BlueView può proporre un blocco (IP, connessione, dispositivo verso internet): si apre `/blueview/blocca`: scegli cosa bloccare e la catena giusta (quella dove BlueView ha visto il traffico, es. `wan2fw` per un IP che bussa al firewall, `lan2wan` per una destinazione su internet), poi si apre l'editor della regola già compilato, con "In cima alla catena"; salvi e applichi come le altre |
+| `/blueview` | mostra [BlueView](https://github.com/un1x80/BlueView) in una cornice. È un programma a parte: ogni firewall ha il suo indirizzo. Con l'**id del firewall in BlueView** Firewebbo entra senza password (biglietto firmato con una chiave condivisa, valido una volta per 60 secondi; BlueView in https, sola lettura, solo quel firewall): si collega con il consenso dato in BlueView (sopra), o a mano: allora la pagina mostra cosa aggiungere a `.env` e `firewalls.json` di BlueView. Senza l'id BlueView chiede il suo accesso. Dalla cornice BlueView può proporre un blocco (IP, connessione, dispositivo verso internet): si apre `/blueview/blocca`: scegli cosa bloccare e la catena giusta (quella dove BlueView ha visto il traffico, es. `wan2fw` per un IP che bussa al firewall, `lan2wan` per una destinazione su internet), poi si apre l'editor della regola già compilato, con "In cima alla catena"; salvi e applichi come le altre |
 | `firewebbo/regole.py` | traduce le regole nft in campi da mostrare |
 | `firewebbo/db.py` | SQLite: utenti, firewall collegati, registro |
 | `dati/` | database, chiave SSH e segreti: **non va pubblicata** e va nei backup |

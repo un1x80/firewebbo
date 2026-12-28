@@ -25,6 +25,14 @@ document.addEventListener("submit", (e) => {
 });
 // Tornando indietro col browser i bottoni restano come li ha lasciati: si ricarica
 addEventListener("pageshow", (e) => { if (e.persisted) location.reload(); });
+// Ritorno da BlueView: ritorno.js ha messo da parte la risposta, qui si manda al server. In ogni altra pagina si butta.
+const abbina = JSON.parse(sessionStorage.getItem("abbina") || "{}");
+sessionStorage.removeItem("abbina");
+const conferma = document.querySelector("#conferma-blueview");
+if (conferma) {
+  for (const k of ["state", "id", "key", "error"]) conferma.elements[k].value = abbina[k] || "";
+  conferma.submit();
+}
 // Copia il testo di un campo. Gli appunti ci sono solo in https o su localhost: altrimenti si usa il modo vecchio
 document.querySelectorAll("[data-copia]").forEach((b) => b.addEventListener("click", async () => {
   const campo = document.querySelector(b.dataset.copia), prima = b.dataset.prima ??= b.textContent;

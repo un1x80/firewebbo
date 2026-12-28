@@ -68,7 +68,7 @@ class Lingue(unittest.TestCase):
                         self.assertEqual(sorted(re.findall(cosa, s)), sorted(re.findall(cosa, t)))
 
     def test_javascript(self):
-        js = (QUI / "static" / "pagina.js").read_text(encoding="utf-8")
+        js = "".join(f.read_text(encoding="utf-8") for f in sorted((QUI / "static").glob("*.js")))
         self.assertEqual(set(re.findall(r'\bT\("([^"]+)"\)', js)), set(lingua.NELLA_PAGINA))
 
     def test_niente_testi_composti(self):

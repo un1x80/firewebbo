@@ -4,10 +4,13 @@ Sul firewall la chiave può lanciare solo firewallo-ctl (vedi riga_autorizzazion
 Ogni comando apre una connessione nuova, apposta: se "confirm" passasse da una connessione già aperta,
 confermerebbe anche regole che non lasciano più entrare nessuno.
 """
+import http.client
 import json
 import re
 import shlex
+import socket
 import subprocess
+import time
 from pathlib import Path
 
 from .lingua import N
@@ -49,6 +52,40 @@ class Firewall:
         if not risposta.get("ok"):
             raise ErroreFirewall(risposta.get("error", N("Errore sconosciuto.")))
         return risposta
+
+
+PORTA_CONTATORI = 9100                   # node_exporter, lo stesso che legge BlueView
+
+
+def contatori(host):
+    """Byte entrati e usciti da ogni interfaccia dall'accensione, letti da node_exporter: {nome: [entrati, usciti]}, e quando.
+    Non passa da SSH: si legge ogni due secondi, e un accesso ogni volta riempirebbe i log del firewall."""
+    c = http.client.HTTPConnection(host, PORTA_CONTATORI, timeout=3)
+    try:
+        c.request("GET", "/metrics?collect%5B%5D=netdev")
+        r = c.getresponse()
+        testo, quando = r.read(2_000_000).decode("utf-8", "replace"), time.time()
+    except (OSError, http.client.HTTPException) as e:
+        raise NonRaggiungibile(str(e)) from None
+    finally:
+        c.close()
+    trovati = {}
+    for verso, nome, n in re.findall(r'^node_network_(receive|transmit)_bytes_total\{device="([^"]+)"\} (\S+)$', testo, re.M):
+        trovati.setdefault(nome, [0, 0])[verso == "transmit"] = float(n)
+    if r.status != 200 or not trovati:
+        raise NonRaggiungibile("node_exporter")
+    return trovati, quando
+
+
+def mio_indirizzo(host):
+    """L'indirizzo di questo computer visto dal firewall: per la regola che apre la porta solo a lui. Non manda niente."""
+    try:
+        famiglia, tipo, proto, _, dove = socket.getaddrinfo(host, PORTA_CONTATORI, type=socket.SOCK_DGRAM)[0]
+        with socket.socket(famiglia, tipo, proto) as s:
+            s.connect(dove)
+            return s.getsockname()[0]
+    except OSError:
+        return ""
 
 
 def spiega(errore):

@@ -55,7 +55,7 @@ button.testo { background: none; border: 0; padding: 4px 0; font-weight: 400; co
 .pannello { background: var(--pannello); border: 1px solid var(--linea); border-radius: 3px; min-width: 0; }
 .pannello > header { display: flex; align-items: center; gap: 12px; padding: 9px 16px; border-bottom: 1px solid var(--linea); background: var(--testa); } .pannello > header > :last-child:not(h2) { margin-left: auto; }
 .dentro { padding: 14px 16px 16px; display: grid; gap: 13px; align-content: start; }
-.passi { display: grid; gap: 14px; padding-left: 20px; } .passi textarea, .passi pre { display: block; margin: 7px 0; } .passi pre { padding: 8px 10px; background: var(--campo); border: 1px solid var(--linea); border-radius: 3px; overflow-x: auto; }
+.passi { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-left: 20px; } .passi textarea, .passi pre { display: block; margin: 7px 0; } .passi pre { padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--campo); border: 1px solid var(--linea); border-radius: 3px; overflow-x: auto; }
 .griglia { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; } .largo4 { grid-column: span 4; } .largo5 { grid-column: span 5; } .largo6 { grid-column: span 6; } .largo7 { grid-column: span 7; } .largo8 { grid-column: span 8; } .largo12 { grid-column: 1 / -1; }
 .fondo { display: flex; align-items: center; gap: 12px; margin-top: 16px; }
 
@@ -70,6 +70,15 @@ td:first-child, th:first-child { padding-left: 16px; } td small { display: block
 .indirizzo { display: block; color: var(--spento); overflow-wrap: anywhere; } .taglia { overflow-wrap: anywhere; } .intero { white-space: nowrap; } .nome { min-width: 150px; }
 .zona { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; white-space: nowrap; } .zona::before { content: ""; width: 9px; height: 9px; border-radius: 2px; background: var(--z); }
 .z-lan { --z: #4cb782; } .z-wan { --z: #e8656f; } .z-dmz { --z: #dba642; } .z-vpns { --z: #a58be8; } .z-fw { --z: #5b9df5; }
+/* traffico in diretta delle interfacce: entra blu, esce arancio (coppia controllata anche per i daltonici) */
+.con-traffico { display: flex; } .con-traffico > .scorri { flex: 1; min-width: 0; } .traffico { flex: 0 0 380px; padding: 12px 16px; border-left: 1px solid var(--linea); }
+[hidden], .traffico[hidden] { display: none; } .con-traffico:has(#traffico:not([hidden])) .senza-live { display: none; }
+.traffico h3 { display: inline; margin-right: 8px; font-size: 14px; } .traffico svg { display: block; width: 100%; height: 210px; } .traffico text { fill: var(--spento); font-size: 11px; }
+.traffico path, .traccia path { fill: none; stroke: var(--s); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; } .traccia path { stroke-width: 1.5; }
+.traffico circle { fill: var(--s); stroke: var(--pannello); stroke-width: 2; } .griglia-asse { stroke: var(--linea); } .mirino { stroke: #6a6a6a; }
+.entra { --s: #3987e5; } .esce { --s: #d95926; } .legenda { display: flex; gap: 20px; margin: 6px 0; color: var(--spento); } .legenda span::before { content: ""; display: inline-block; width: 12px; height: 2px; margin-right: 7px; vertical-align: middle; background: var(--s); } .legenda b { color: var(--testo); font-variant-numeric: tabular-nums; }
+.velocita { min-width: 86px; white-space: nowrap; font-variant-numeric: tabular-nums; } .traccia { display: block; width: 100px; height: 22px; } .con-traffico:has(#traffico:not([hidden])) tr[data-interfaccia] { cursor: pointer; } .con-traffico:has(#traffico:not([hidden])) tr.scelta { background: #262626; } td .testo { font: inherit; }
+@media (max-width: 1100px) { .con-traffico { display: block; } .traffico { border-left: 0; border-top: 1px solid var(--linea); } }
 /* righe di regole e NAT: dal colore della zona di origine a quello della destinazione, a metà i due si mescolano */
 .da-lan { --da: #4cb782; } .da-wan { --da: #e8656f; } .da-dmz { --da: #dba642; } .da-vpns { --da: #a58be8; } .da-fw { --da: #5b9df5; }
 .a-lan { --a: #4cb782; } .a-wan { --a: #e8656f; } .a-dmz { --a: #dba642; } .a-vpns { --a: #a58be8; } .a-fw { --a: #5b9df5; }

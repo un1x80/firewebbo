@@ -31,8 +31,9 @@ def crea(percorso):
     con = apri(percorso)
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
-    # colonne arrivate dopo: indirizzo di BlueView, id del firewall in BlueView e chiave condivisa (accesso senza password)
-    for col in ("blueview", "blueview_id", "blueview_chiave"):
+    # colonne arrivate dopo: indirizzo di BlueView, id del firewall in BlueView, chiave condivisa (accesso senza password)
+    # e indirizzo di Firewebbo con cui BlueView ha dato il consenso (vuoto: chiave messa a mano)
+    for col in ("blueview", "blueview_id", "blueview_chiave", "blueview_origine"):
         try:
             con.execute(f"ALTER TABLE firewall ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         except sqlite3.OperationalError as e:

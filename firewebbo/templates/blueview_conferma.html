@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo with context %}
+{% block titolo %}BlueView{% endblock %}
+{% block contenuto %}
+<section class="pannello"><p class="vuoto">{{ _('Collego BlueView…') }}</p></section>
+<form id="conferma-blueview" method="post" action="{{ url_for('blueview_conferma') }}" hidden>{{ csrf_campo() }}<input name="state"><input name="id"><input name="key"><input name="error"></form>
+{% endblock %}

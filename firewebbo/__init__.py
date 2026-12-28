@@ -6,12 +6,13 @@ import os
 import re
 import secrets
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 from pathlib import Path
 
-from flask import Flask, Response, abort, g, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, session, url_for
+from flask.sessions import SecureCookieSessionInterface
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from flask import flash as _flash
@@ -56,6 +57,8 @@ def prepara_cartella(cartella):
 # http(s)://nome-o-ip[:porta][/pagina]: finisce nella Content-Security-Policy, quindi niente spazi, virgole o punti e virgola
 BLUEVIEW = re.compile(r"(https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?)(?:/[A-Za-z0-9/_.%#?&=~-]*)?")
 BLUEVIEW_ID = re.compile(r"[A-Za-z0-9_-]{1,32}")      # id del firewall in firewalls.json di BlueView
+BLUEVIEW_CHIAVE = re.compile(r"[A-Za-z0-9_-]{32,128}")
+CONSENSO = 600                                        # secondi per premere Consenti in BlueView
 
 
 def biglietto_blueview(chiave, fw_id, utente, lingua="it", durata=60, origine=""):
@@ -73,8 +76,16 @@ def biglietto_blueview(chiave, fw_id, utente, lingua="it", durata=60, origine=""
     return f"{testa}.{corpo}.{b64(firma)}"
 
 
+class Sessioni(SecureCookieSessionInterface):
+    """Le letture continue del traffico non riscrivono il cookie: terrebbero aperto l'accesso per sempre, e una risposta
+    arrivata tardi rimetterebbe la sessione di prima (messaggi e moduli appena salvati andrebbero persi)."""
+    def should_set_cookie(self, app, session):
+        return request.endpoint != "traffico_live" and super().should_set_cookie(app, session)
+
+
 def crea_app(cartella=None):
     app = Flask(__name__)
+    app.session_interface = Sessioni()
     cartella = Path(cartella or os.environ.get("FIREWEBBO_DATI", "dati")).resolve()
     app.config.update(
         SECRET_KEY=prepara_cartella(cartella), CARTELLA=cartella, DATABASE=cartella / "firewebbo.db",
@@ -105,7 +116,7 @@ def crea_app(cartella=None):
             atteso, dato = session.get("csrf", ""), request.form.get("csrf", "")
             if not atteso or not hmac.compare_digest(atteso.encode(), dato.encode()):
                 abort(400)
-        if g.utente is None and request.endpoint not in ("entra", "cambia_lingua"):
+        if g.utente is None and request.endpoint not in ("entra", "cambia_lingua", "blueview_ritorno"):
             return redirect(url_for("entra"))
         return None
 
@@ -284,6 +295,24 @@ def crea_app(cartella=None):
         return render_template("panoramica.html", pagina="panoramica", d=d, ultime=ultime,
                                schede=regole.schede(d["conf"]) if d["conf"] else [], conteggi=regole.conteggi(d["zone"]),
                                scartati=regole.scartati(d["log"]["text"]) if d["log"] else [])
+
+    @app.get("/traffico/<int:numero>")
+    def traffico_live(numero):
+        """Contatori delle interfacce per il Centro di controllo. Il firewall è nell'indirizzo: in un'altra scheda se ne può scegliere un altro."""
+        fw = db.riga("SELECT host FROM firewall WHERE id=?", numero) or abort(404)
+        try:
+            interfacce, quando = firewall.contatori(fw["host"])
+        except NonRaggiungibile:
+            return jsonify(ok=False)
+        return jsonify(ok=True, t=quando, interfacce=interfacce)
+
+    @app.get("/traffico/regola")
+    @serve_firewall
+    def traffico_regola():
+        """Regola già compilata che apre node_exporter solo a questo computer."""
+        session["modulo"] = {"proto": "tcp", "porta": str(firewall.PORTA_CONTATORI), "da": firewall.mio_indirizzo(attuale()["host"]),
+                             "nome": "traffico interfacce", "azione": "accept", "n": ""}
+        return redirect(url_for("regola_nuova", da="lan", a="fw"))
 
     @app.get("/regole")
     @serve_firewall
@@ -1262,11 +1291,15 @@ def crea_app(cartella=None):
                 flash("Id non valido: è l'id del firewall in firewalls.json di BlueView (lettere, numeri, - e _)", "male")
             elif bid and not dove.startswith("https://"):
                 flash("L'accesso senza password vuole BlueView in https", "male")
+            elif bid and (altro := next((f for f in db.righe("SELECT * FROM firewall WHERE id<>?", fw["id"]) if f["blueview_id"] != bid
+                                         and variabile(f["blueview_id"]) == variabile(bid)), None)):
+                flash(T("«{p1}» e «{p2}» ({p3}) userebbero la stessa chiave: controlla di aver scritto l'id, non il nome.",
+                        p1=bid, p2=altro["blueview_id"], p3=altro["nome"]), "male")
             else:
                 chiave = fw["blueview_chiave"] if bid and fw["blueview_chiave"] else (secrets.token_urlsafe(32) if bid else "")
                 if request.form.get("nuova_chiave") and bid:
                     chiave = secrets.token_urlsafe(32)
-                db.scrivi("UPDATE firewall SET blueview=?, blueview_id=?, blueview_chiave=? WHERE id=?",
+                db.scrivi("UPDATE firewall SET blueview=?, blueview_id=?, blueview_chiave=?, blueview_origine='' WHERE id=?",
                           dove, bid if dove else "", chiave if dove else "", fw["id"])
                 db.registra(g.utente["nome"], fw["nome"], "Indirizzo di BlueView",
                             (dove + (f" (id {bid})" if bid else "")) if dove else N("tolto"))
@@ -1283,7 +1316,61 @@ def crea_app(cartella=None):
                 # Il browser dà a BlueView il suo cookie solo se ha lo stesso nome e lo stesso protocollo di Firewebbo
                 qui, sua = urlsplit(request.host_url), urlsplit(g.cornice)
                 altrove = (qui.scheme, qui.hostname) != (sua.scheme, sua.hostname)
-        return render_template("blueview.html", pagina="blueview", altrove=altrove, sorgente=sorgente, origine=origine)
+        # Di solito BlueView è uno solo: per un firewall nuovo si propone l'indirizzo degli altri
+        proposto = fw["blueview"] or next((f["blueview"] for f in db.righe("SELECT blueview FROM firewall WHERE blueview_id<>'' ORDER BY id")), "")
+        return render_template("blueview.html", pagina="blueview", altrove=altrove, sorgente=sorgente, origine=origine, proposto=proposto,
+                               variabile=variabile(fw["blueview_id"]), spostato=bool(fw["blueview_origine"]) and fw["blueview_origine"] != mia_origine())
+
+    def variabile(bid):
+        """Il nome della chiave nel file .env di BlueView, quando si collega a mano."""
+        return bid.upper().replace("-", "_") + "_EMBED" if bid else ""
+
+    # Collegare BlueView con il suo consenso: collega -> /pair di BlueView -> ritorno -> conferma. La chiave la crea BlueView
+    # e torna dopo il # dell'indirizzo, che il browser non manda a nessun server.
+    @app.post("/blueview/collega")
+    @serve_firewall
+    def blueview_collega():
+        fw, dove = attuale(), request.form.get("indirizzo", "").strip()[:200]
+        if dove and "://" not in dove:
+            dove = "https://" + dove
+        buono = BLUEVIEW.fullmatch(dove)
+        if not buono or not dove.startswith("https://"):
+            flash("Indirizzo non valido: serve quello https di BlueView, per esempio https://blueview.example.it/", "male")
+            return redirect(url_for("blueview"))
+        origine, stato = mia_origine(), secrets.token_urlsafe(24)
+        session["abbina"] = {"stato": stato, "firewall": fw["id"], "dove": buono[1], "origine": origine, "scade": int(time.time()) + CONSENSO}
+        # Una pagina che va da sola, non un redirect: la Content-Security-Policy (form-action) lo fermerebbe
+        return render_template("blueview_vai.html", pagina="blueview", dove=buono[1], vai=buono[1] + "/pair?" + urlencode(
+            {"v": 1, "app": "Firewebbo", "origin": origine, "host": fw["host"], "name": fw["nome"],
+             "back": origine + url_for("blueview_ritorno"), "state": stato}))
+
+    @app.get("/blueview/ritorno")
+    def blueview_ritorno():
+        """Si arriva da un altro sito, quindi senza il cookie (SameSite=Strict): niente sessione e niente modelli, che ne
+        creerebbero una nuova al posto di quella buona. Lo script toglie i dati dall'indirizzo e va a conferma."""
+        return (f'<!doctype html><meta charset="utf-8"><title>Firewebbo</title><body data-poi="{url_for("blueview_conferma")}">'
+                f'<script src="{url_for("static", filename="ritorno.js")}"></script>')
+
+    @app.route("/blueview/conferma", methods=["GET", "POST"])
+    @serve_firewall
+    def blueview_conferma():
+        if request.method == "GET":
+            return render_template("blueview_conferma.html", pagina="blueview")
+        atteso, dati = session.pop("abbina", None), {k: request.form.get(k, "")[:200] for k in ("state", "id", "key", "error")}
+        fw = atteso and db.riga("SELECT * FROM firewall WHERE id=?", atteso["firewall"])
+        if not fw or atteso["scade"] < time.time() or not hmac.compare_digest(atteso["stato"].encode(), dati["state"].encode()):
+            flash("Richiesta scaduta o non riconosciuta: premi di nuovo Collega.", "male")
+        elif dati["error"]:
+            flash("BlueView non ha dato il consenso: non è cambiato niente.", "male")
+        elif not BLUEVIEW_ID.fullmatch(dati["id"]) or not BLUEVIEW_CHIAVE.fullmatch(dati["key"]):
+            flash("BlueView ha dato una risposta che non capisco.", "male")
+        else:
+            db.scrivi("UPDATE firewall SET blueview=?, blueview_id=?, blueview_chiave=?, blueview_origine=? WHERE id=?",
+                      atteso["dove"] + "/", dati["id"], dati["key"], atteso["origine"], fw["id"])
+            db.registra(g.utente["nome"], fw["nome"], "BlueView collegato", f"{atteso['dove']}/ (id {dati['id']})")
+            session["firewall"] = fw["id"]
+            flash("BlueView collegato.", "bene")
+        return redirect(url_for("blueview"))
 
     # ---------- account ----------
     @app.route("/account", methods=["GET", "POST"])

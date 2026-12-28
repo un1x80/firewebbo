@@ -1125,6 +1125,107 @@ class Pagine(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(D.riga("SELECT blueview_chiave FROM firewall LIMIT 1")["blueview_chiave"], "")
 
+    def test_traffico_in_diretta(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        class Finto(BaseHTTPRequestHandler):
+            testo = ('# HELP x\nnode_network_receive_bytes_total{device="ens18"} 1.9852473e+07\nnode_network_transmit_bytes_total{device="ens18"} 42\n'
+                     'node_network_receive_packets_total{device="ens18"} 7\n')
+
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(self.testo.encode())
+
+            def log_message(self, *_):
+                pass
+        p = self.pagina("/")
+        self.assertIn('data-interfaccia="ens18" data-zona="LANIF"', p)
+        self.assertIn("--web.listen-address=demo.locale:9100", p)
+        with self.app.app_context():
+            n = db.scrivi("INSERT INTO firewall (nome, host) VALUES ('Contatori', '127.0.0.1')")
+        s = HTTPServer(("127.0.0.1", 0), Finto)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        try:
+            with mock.patch("firewebbo.firewall.PORTA_CONTATORI", s.server_port):
+                r = self.c.get(f"/traffico/{n}")
+                self.assertEqual((r.json["ok"], r.json["interfacce"]), (True, {"ens18": [19852473.0, 42.0]}))
+                self.assertIsNone(r.headers.get("Set-Cookie"))                                   # non allunga l'accesso
+                Finto.testo = "un altro programma"
+                self.assertEqual(self.c.get(f"/traffico/{n}").json, {"ok": False})
+                s.shutdown(); s.server_close()
+                self.assertEqual(self.c.get(f"/traffico/{n}").json, {"ok": False})               # spento
+            self.assertEqual(self.c.get("/traffico/999").status_code, 404)
+            self.assertEqual(self.app.test_client().get(f"/traffico/{n}").status_code, 302)      # senza accesso
+            with mock.patch("firewebbo.firewall.mio_indirizzo", return_value="10.0.0.77"):
+                p = self.pagina("/traffico/regola")
+            for testo in ('value="9100"', 'value="10.0.0.77"', 'value="traffico interfacce"'):
+                self.assertIn(testo, p)
+        finally:
+            with self.app.app_context():
+                db.scrivi("DELETE FROM firewall WHERE id=?", n)
+
+    def test_blueview_con_il_consenso(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        def chiedi(dove="https://bv.example/#/x"):
+            p = self.manda("/blueview/collega", indirizzo=dove).get_data(as_text=True)
+            vai = urlsplit(html.unescape(re.search(r'http-equiv="refresh" content="0;url=([^"]+)"', p)[1]))
+            return vai, {k: v[0] for k, v in parse_qs(vai.query).items()}
+
+        def torna(**dati):
+            return self.manda("/blueview/conferma", **dati).get_data(as_text=True)
+
+        def salvato():
+            with self.app.app_context():
+                return tuple(db.riga("SELECT blueview, blueview_id, blueview_chiave, blueview_origine FROM firewall LIMIT 1"))
+        vuoto, chiave = ("", "", "", ""), "k" * 43
+        for no in ("http://bv.example/", "javascript:alert(1)", "https://a@b/", ""):
+            self.assertIn("Indirizzo non valido", self.manda("/blueview/collega", indirizzo=no).get_data(as_text=True), no)
+        self.assertEqual(chiedi("10.1.2.3")[0].netloc, "10.1.2.3")                             # https:// si può non scrivere
+        vai, q = chiedi()
+        self.assertEqual((vai.scheme, vai.netloc, vai.path), ("https", "bv.example", "/pair"))
+        self.assertEqual((q["v"], q["app"], q["origin"], q["back"]), ("1", "Firewebbo", "http://localhost", "http://localhost/blueview/ritorno"))
+        self.assertRegex(q["state"], r"^[A-Za-z0-9_-]{16,128}$")
+        # il ritorno arriva da un altro sito, senza cookie: non deve crearne uno nuovo né chiedere l'accesso
+        r = self.app.test_client().get("/blueview/ritorno")
+        self.assertEqual((r.status_code, r.headers.get("Set-Cookie")), (200, None))
+        self.assertIn('data-poi="/blueview/conferma"', r.get_data(as_text=True))
+        self.assertIn('id="conferma-blueview"', self.pagina("/blueview/conferma"))
+        self.assertIn("Richiesta scaduta", torna(state="x" * 32, id="fw-1", key=chiave))       # stato di un altro
+        self.assertIn("Richiesta scaduta", torna(state=q["state"], id="fw-1", key=chiave))      # e quello vero è già consumato
+        self.assertIn("non ha dato il consenso", torna(state=chiedi()[1]["state"], error="denied"))
+        self.assertIn("non capisco", torna(state=chiedi()[1]["state"], id="fw-1", key="corta"))
+        self.assertIn("non capisco", torna(state=chiedi()[1]["state"], id='x"', key=chiave))
+        with mock.patch("firewebbo.CONSENSO", -1):
+            q = chiedi()[1]
+        self.assertIn("Richiesta scaduta", torna(state=q["state"], id="fw-1", key=chiave))
+        self.assertEqual(salvato(), vuoto)
+        q = chiedi()[1]
+        p = torna(state=q["state"], id="fw-1", key=chiave)
+        self.assertIn("BlueView collegato.", p)
+        self.assertIn('src="https://bv.example/embed?t=', p)
+        self.assertNotIn(chiave, p)                                                              # la chiave non si mostra più
+        self.assertEqual(salvato(), ("https://bv.example/", "fw-1", chiave, "http://localhost"))
+        self.assertNotIn("aperto da", p)
+        with self.app.app_context():
+            db.scrivi("UPDATE firewall SET blueview_origine='http://127.0.0.1:8090'")
+        self.assertIn("aperto da http://127.0.0.1:8090", self.pagina("/blueview"))
+        self.assertIn("BlueView collegato", self.pagina("/registro"))
+        self.manda("/blueview", indirizzo="")                                                    # Scollega
+        self.assertEqual(salvato(), vuoto)
+
+    def test_blueview_id_e_non_nome(self):
+        with self.app.app_context():
+            altro = db.scrivi("INSERT INTO firewall (nome, host, blueview, blueview_id) VALUES ('Zeta', '10.0.0.9', 'https://bv.example/', 'fwallo')")
+        try:
+            self.assertIn('value="https://bv.example/"', self.pagina("/blueview"))                 # proposto l'indirizzo degli altri
+            self.assertIn("userebbero la stessa chiave", self.manda("/blueview", indirizzo="https://bv.example/", blueview_id="Fwallo").get_data(as_text=True))
+        finally:
+            with self.app.app_context():
+                db.scrivi("DELETE FROM firewall WHERE id=?", altro)
+
     def test_blocco_da_blueview(self):
         q = "what=ip&remote=198.51.100.7&chains=wan2fw"
         self.assertIn("Blocca 198.51.100.7 in wan2fw", self.pagina("/blueview/blocca?" + q))

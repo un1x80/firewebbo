@@ -16,25 +16,40 @@
     {{ stato('bene' if d.stato.ipv6 else 'medio', _('Filtrato') if d.stato.ipv6 else _('Bloccato'), _('IPv6')) }}
     {{ stato('bene', d.stato.version, _('Versione di Firewallo')) }}</div></section>
 
-<section class="pannello largo7"><header><h2>{{ _('Interfacce') }}</h2><a href="{{ url_for('rete') }}">{{ _('Configura') }}</a></header>
-  <div class="scorri"><table class="fitta"><thead><tr><th>{{ _('Nome') }}</th><th>{{ _('Zona') }}</th><th>{{ _('Indirizzo') }}</th><th>{{ _('Stato') }}</th></tr></thead><tbody>
-  {% for i in schede %}<tr><td class="mono">{{ i.name }}</td><td>{% if i.zona %}{{ zona({'LANIF': 'lan', 'WANIF': 'wan', 'DMZIF': 'dmz', 'VPNIF': 'vpns'}[i.zona]) }}{% else %}—{% endif %}</td><td class="mono">{% for x in i.addresses if not x.startswith('fe80:') %}{{ x }} {% else %}—{% endfor %}</td>
-    <td>{% if not i.presente %}<span class="spia medio">{{ _('Assente') }}</span>{% elif i.state == 'DOWN' %}<span class="spia male">{{ _('Spenta') }}</span>{% else %}<span class="spia bene">{{ _('Collegata') }}</span>{% endif %}</td></tr>{% else %}<tr><td colspan="4" class="vuoto">{{ _('Nessuna interfaccia.') }}</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="pannello largo12"><header><h2>{{ _('Interfacce') }}</h2><a href="{{ url_for('rete') }}">{{ _('Configura') }}</a></header><div class="con-traffico">
+  <div class="scorri"><table class="fitta"><thead><tr><th>{{ _('Nome') }}</th><th>{{ _('Zona') }}</th><th>{{ _('Indirizzo') }}</th><th>{{ _('Stato') }}</th><th class="solo-live" hidden title="{{ _('Ricevuto dall\'interfaccia') }}">{{ _('Entra') }}</th><th class="solo-live" hidden title="{{ _('Mandato dall\'interfaccia') }}">{{ _('Esce') }}</th><th class="solo-live" hidden>{{ _('Ultimo minuto') }}</th></tr></thead><tbody>
+  {% for i in schede %}<tr{% if i.presente %} data-interfaccia="{{ i.name }}" data-zona="{{ i.zona }}"{% endif %}><td class="mono">{% if i.presente %}<span class="solo-live" hidden><button type="button" class="testo" title="{{ _('Mostra nel grafico') }}">{{ i.name }}</button></span><span class="senza-live">{{ i.name }}</span>{% else %}{{ i.name }}{% endif %}</td><td>{% if i.zona %}{{ zona({'LANIF': 'lan', 'WANIF': 'wan', 'DMZIF': 'dmz', 'VPNIF': 'vpns'}[i.zona]) }}{% else %}—{% endif %}</td><td class="mono">{% for x in i.addresses if not x.startswith('fe80:') %}{{ x }} {% else %}—{% endfor %}</td>
+    <td>{% if not i.presente %}<span class="spia medio">{{ _('Assente') }}</span>{% elif i.state == 'DOWN' %}<span class="spia male">{{ _('Spenta') }}</span>{% else %}<span class="spia bene">{{ _('Collegata') }}</span>{% endif %}</td>
+    <td class="solo-live velocita" hidden data-live>—</td><td class="solo-live velocita" hidden data-live>—</td><td class="solo-live" hidden><svg class="traccia" viewBox="0 0 100 22" preserveAspectRatio="none" aria-hidden="true"></svg></td></tr>{% else %}<tr><td colspan="7" class="vuoto">{{ _('Nessuna interfaccia.') }}</td></tr>{% endfor %}</tbody></table></div>
+  <div class="traffico solo-live" id="traffico" data-dove="{{ url_for('traffico_live', numero=fw.id) }}" hidden><h3 class="mono"></h3><small data-quando></small>
+    <p class="legenda"><span class="entra">{{ _('Entra') }} <b data-valore>—</b></span><span class="esce">{{ _('Esce') }} <b data-valore>—</b></span></p>
+    <svg role="img" aria-label="{{ _('Traffico degli ultimi cinque minuti') }}"></svg></div></div>
+  <details class="nota dentro" id="senza-traffico" hidden><summary>{{ _('Vuoi vedere qui il traffico in diretta?') }}</summary>
+    <p>{{ _h('Serve <code>node_exporter</code> sul firewall, lo stesso che usa BlueView: qui adesso non risponde sulla porta 9100. Si fa una volta sola.') }}</p>
+    <ol class="passi"><li>{{ _('Sul firewall, come root, copia e incolla:') }}<pre>apt install -y --no-install-recommends prometheus-node-exporter
+grep -q web.listen-address /etc/default/prometheus-node-exporter || echo 'ARGS="--web.listen-address={{ '[' ~ fw.host ~ ']' if ':' in fw.host else fw.host }}:9100"' >> /etc/default/prometheus-node-exporter
+mkdir -p /etc/systemd/system/prometheus-node-exporter.service.d
+printf '[Unit]\nStartLimitIntervalSec=0\n[Service]\nRestart=always\nRestartSec=15\n' > /etc/systemd/system/prometheus-node-exporter.service.d/firewebbo.conf
+systemctl daemon-reload
+systemctl restart prometheus-node-exporter</pre></li>
+    <li>{{ _('Apri la porta solo a questo computer: la regola è già scritta, controllala, salvala e premi Applica.') }} <a href="{{ url_for('traffico_regola') }}">{{ _('Prepara la regola') }}</a></li>
+    <li>{{ _('Torna qui: il traffico compare da solo.') }}</li></ol></details></section>
 
-<section class="pannello largo5"><header><h2>{{ _('Messaggi') }}</h2></header>
+<section class="pannello largo6"><header><h2>{{ _('Messaggi') }}</h2></header>
   {% set problemi = d.stato.messages|rejectattr('level', 'equalto', 'ok')|list %}
   {% if problemi %}<ul class="elenco">{% for m in problemi %}<li><span class="spia {{ 'male' if m.level == 'error' else 'medio' }}">{{ m.text }}</span></li>{% endfor %}</ul>{% else %}<p class="vuoto">{{ _('Nessun problema trovato.') }}</p>{% endif %}
   {% if d.stato.running and d.stato.saved == false and d.stato.pending is none %}<form class="dentro" method="post" action="{{ url_for('salva') }}">{{ csrf_campo() }}<div><button class="secondario">{{ _('Salva le regole per il riavvio') }}</button></div></form>{% endif %}</section>
 
-<section class="pannello largo4"><header><h2>{{ _('Regole per origine') }}</h2><a href="{{ url_for('regole_inizio') }}">{{ _('Tutte') }}</a></header>
+<section class="pannello largo6"><header><h2>{{ _('Regole per origine') }}</h2><a href="{{ url_for('regole_inizio') }}">{{ _('Tutte') }}</a></header>
   <table class="fitta"><thead><tr><th>{{ _('Traffico da') }}</th><th>{{ _('Accetta') }}</th><th>{{ _('Blocca') }}</th></tr></thead><tbody>{% for z, si, no in conteggi %}<tr><td><a href="{{ url_for('regole_inizio', da=z) }}">{{ zona(z) }}</a></td><td>{{ si }}</td><td>{{ no }}</td></tr>{% endfor %}</tbody></table></section>
 
-<section class="pannello largo4"><header><h2>{{ _('Traffico scartato, ultima ora') }}</h2><a href="{{ url_for('log', filtro='DROP') }}">{{ _('Log') }}</a></header>
+<section class="pannello largo6"><header><h2>{{ _('Traffico scartato, ultima ora') }}</h2><a href="{{ url_for('log', filtro='DROP') }}">{{ _('Log') }}</a></header>
   {% if scartati %}<table class="fitta"><thead><tr><th>{{ _('Da') }}</th><th>{{ _('Porte') }}</th><th>{{ _('Pacchetti') }}</th></tr></thead><tbody>{% for s in scartati %}<tr><td class="mono taglia"><a href="{{ url_for('log', filtro=s.da) }}">{{ s.breve }}</a></td><td class="mono">{{ s.porte }}</td><td>{{ s.n }}<progress max="{{ scartati[0].n }}" value="{{ s.n }}" aria-hidden="true"></progress></td></tr>{% endfor %}</tbody></table>
   {% else %}<p class="vuoto">{{ _('Niente nei log.') }}</p>{% endif %}</section>
 
-<section class="pannello largo4"><header><h2>{{ _('Ultime operazioni') }}</h2><a href="{{ url_for('registro') }}">{{ _('Tutte') }}</a></header>
+<section class="pannello largo6"><header><h2>{{ _('Ultime operazioni') }}</h2><a href="{{ url_for('registro') }}">{{ _('Tutte') }}</a></header>
   {% if ultime %}<ul class="elenco">{% for v in ultime %}<li><span class="spia {{ 'bene' if v.riuscita else 'male' }}"><span>{{ _(v.azione) }}{% if not v.riuscita %}, {{ _('non riuscita') }}{% endif %}<br><small>{{ v.quando|quando }}, {{ v.utente }}</small></span></span></li>{% endfor %}</ul>{% else %}<p class="vuoto">{{ _('Ancora nessuna.') }}</p>{% endif %}</section>
 </div>
+<script src="{{ url_for('static', filename='traffico.js') }}" defer></script>
 {% else %}<section class="pannello"><p class="vuoto">{{ _('I dati tornano visibili quando il firewall risponde.') }}</p></section>{% endif %}
 {% endblock %}

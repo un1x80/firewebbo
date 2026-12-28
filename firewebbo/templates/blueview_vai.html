@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block titolo %}BlueView{% endblock %}
+{% block contenuto %}<meta http-equiv="refresh" content="0;url={{ vai }}">
+<section class="pannello"><header><h2>{{ _('Apro BlueView…') }}</h2></header><div class="dentro">
+  <p>{{ _('Premi Consenti in BlueView: poi torni qui da solo.') }}</p>
+  <p><a class="bottone" href="{{ vai }}">{{ _('Vai a BlueView') }}</a> <a class="bottone secondario" href="{{ url_for('blueview') }}">{{ _('Annulla') }}</a></p></div></section>
+{% endblock %}
