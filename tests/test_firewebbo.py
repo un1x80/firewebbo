@@ -573,6 +573,97 @@ class Pagine(unittest.TestCase):
         self.addCleanup(self.via, capo["id"])
         self.assertEqual(capo["ruolo"], "amministratore")
 
+    # ---------- password e registro degli accessi ----------
+    def test_password_deboli(self):
+        for p in ("password1234567", "Password123456!!", "123456789012345", "a" * 20, "pippopippopippo", "ada123456789012", "Firewebbo-2026-!", "qwertyuiopasdfg", "corta"):
+            self.assertTrue(utenti.debole(p, "ada", 15), p)
+        for p in ("cavallo batteria graffetta", PASSWORD, "xK9#mPq2vL7$wRt", "482915730264815", "è più lunga così"):
+            self.assertIsNone(utenti.debole(p, "ada", 15), p)
+        self.assertIn("almeno 15", self.manda("/account", vecchia=PASSWORD, nuova="dodici.lette", ripeti="dodici.lette").get_data(as_text=True))
+        self.assertIn("troppo facile", self.manda("/account", vecchia=PASSWORD, nuova="password1234567", ripeti="password1234567").get_data(as_text=True))
+
+    def test_password_debole_di_prima(self):
+        """Chi ne ha già una corta entra, ma la cambia subito; oppure attiva il secondo fattore e la tiene."""
+        for scelta in ("password", "fattore"):
+            n, _ = self.altro("pia" + scelta)
+            with self.app.app_context():
+                db.scrivi("UPDATE utenti SET password=? WHERE id=?", generate_password_hash("dodici.lette"), n)
+            c = self.app.test_client()
+            self.accedi(c, "pia" + scelta, "dodici.lette")
+            self.assertEqual(c.get("/").headers["Location"], "/account")
+            self.assertIn("troppo debole", c.get("/account").get_data(as_text=True))
+            if scelta == "password":
+                self.posta(c, "/account", vecchia="dodici.lette", nuova=PASSWORD, ripeti=PASSWORD)
+            else:
+                self.posta(c, "/account/secondo/inizia", password="dodici.lette")
+                segreto = self.con_db("SELECT totp_nuovo FROM utenti WHERE id=?", n)["totp_nuovo"]
+                p = self.posta(c, "/account/secondo/attiva", codice=self.adesso_vale(segreto)).get_data(as_text=True)
+                recupero = re.search(r"<li>((?:[A-Z2-9]{4}-?){3})</li>", p)[1]
+                self.posta(c, "/account/secondo/togli", password="dodici.lette", codice=recupero)     # da sola non basterebbe più
+                self.assertTrue(self.con_db("SELECT totp FROM utenti WHERE id=?", n)["totp"])
+            self.assertEqual(c.get("/").status_code, 200, scelta)
+
+    def test_password_provvisoria_non_si_aggira(self):
+        n, c = self.altro("pio")
+        with self.app.app_context():
+            db.scrivi("UPDATE utenti SET cambia=1 WHERE id=?", n)
+        self.assertEqual(c.get("/account/secondo").headers["Location"], "/account")          # la conosce chi gliel'ha data
+
+    def test_registro_degli_accessi(self):
+        n, c, segreto, recuperi = self.con_fattore("lia")
+        self.posta(c, "/esci")
+        c = self.app.test_client()
+        c.environ_base["REMOTE_ADDR"] = "192.0.2.77"
+        c.get("/entra")
+        self.posta(c, "/entra", nome="la-mia-password-per-sbaglio", password="x")
+        self.posta(c, "/entra", nome="lia", password="x")
+        self.posta(c, "/entra", nome="lia", password=PASSWORD)
+        self.posta(c, "/entra/codice", codice="000000")
+        self.posta(c, "/entra/codice", codice=recuperi[0])
+        with self.app.app_context():
+            voci = [tuple(r) for r in db.righe("SELECT utente, azione, dettaglio, riuscita FROM registro WHERE indirizzo='192.0.2.77' ORDER BY id")]
+        self.assertEqual(voci, [("—", "Accesso rifiutato", "nome sconosciuto", 0), ("lia", "Accesso rifiutato", "password sbagliata", 0),
+                                ("lia", "Accesso rifiutato", "password giusta, codice sbagliato", 0), ("lia", "Entrato", "con un codice di recupero", 1)])
+        p = self.pagina("/registro?quali=accessi")
+        self.assertIn("192.0.2.77", p)
+        self.assertNotIn("per-sbaglio", self.pagina("/registro"))
+        self.assertNotIn("Utente creato", p)
+        self.assertNotIn("Accesso rifiutato</td>", self.pagina("/registro?quali=modifiche"))
+        c.get("/account")
+        for dove in ("/registro", "/registro?quali=accessi"):                                 # solo gli amministratori
+            self.assertNotIn("192.0.2.77", c.get(dove).get_data(as_text=True))
+        # chi insiste: fermo, e una riga sola
+        c = self.app.test_client()
+        c.environ_base["REMOTE_ADDR"] = "192.0.2.78"
+        c.get("/entra")
+        self.assertEqual([self.posta(c, "/entra", nome="lia", password="x").status_code for _ in range(9)], [200] * 5 + [429] * 4)
+        self.assertEqual(self.con_db("SELECT count(*) AS n FROM registro WHERE indirizzo='192.0.2.78'")["n"], 6)
+
+    def test_dietro_un_proxy(self):
+        visto = lambda proxy, da, *inoltrati: utenti.DietroProxy(lambda a, _: a["REMOTE_ADDR"], proxy)(
+            {"REMOTE_ADDR": da, **({"HTTP_X_FORWARDED_FOR": ", ".join(inoltrati)} if inoltrati else {})}, None)
+        qui = ["127.0.0.1", "::1"]
+        for proxy, da, inoltrati, atteso in (
+                (qui, "127.0.0.1", ["198.51.100.4"], "198.51.100.4"), (qui, "127.0.0.1", ["1.1.1.1", "198.51.100.4"], "198.51.100.4"),     # il primo è inventato
+                (qui, "192.0.2.9", ["1.1.1.1"], "192.0.2.9"), (qui, "127.0.0.1", [], "127.0.0.1"), (qui, "127.0.0.1", ["<b>"], "127.0.0.1"),
+                (["172.18.0.0/16"], "172.18.0.3", ["198.51.100.4", "172.18.0.9"], "198.51.100.4"), (qui, "::ffff:127.0.0.1", ["2001:db8::5"], "2001:db8::5"),
+                (qui, "", ["1.1.1.1"], "")):
+            self.assertEqual(visto(proxy, da, *inoltrati), atteso, (da, inoltrati))
+        self.assertEqual([utenti.rete(x) for x in ("192.0.2.1", "2001:db8:1:2:3::4", "::ffff:192.0.2.1", None)], ["192.0.2.1", "2001:db8:1:2::/64", "192.0.2.1", ""])
+        # con https dichiarato chi sbaglia ferma solo sé stesso; senza, l'intestazione non conta
+        for https, esiti in (("1", [200] * 5 + [429, 200]), ("", [200] * 5 + [429, 429])):
+            with mock.patch.dict(os.environ, {"FIREWEBBO_HTTPS": https}):
+                c = firewebbo.crea_app().test_client()
+            with self.app.app_context():
+                db.scrivi("DELETE FROM accessi_falliti")
+            trovati = []
+            for da in ["198.51.100.4"] * 6 + ["198.51.100.5"]:
+                base = "https://localhost" if https else "http://localhost"
+                p = c.get("/entra", base_url=base).get_data(as_text=True)
+                trovati.append(c.post("/entra", base_url=base, headers={"X-Forwarded-For": da},
+                                      data={"csrf": re.search(r'name="csrf" value="(\w+)"', p)[1], "nome": "ada", "password": "x"}).status_code)
+            self.assertEqual(trovati, esiti)
+
     # ---------- secondo fattore ----------
     def adesso_vale(self, segreto, scarto=0):
         return utenti.codice(segreto, int(time.time()) // utenti.PASSO + scarto)
@@ -727,10 +818,10 @@ class Pagine(unittest.TestCase):
             gettone = s["csrf"]
         altro.post("/entra", data={"csrf": gettone, "nome": "ada", "password": PASSWORD})
         self.assertEqual(altro.get("/account").status_code, 200)
-        self.assertIn("Password cambiata", self.manda("/account", vecchia=PASSWORD, nuova="x" * 12, ripeti="x" * 12).get_data(as_text=True))
+        self.assertIn("Password cambiata", self.manda("/account", vecchia=PASSWORD, nuova="quattro parole a caso", ripeti="quattro parole a caso").get_data(as_text=True))
         self.assertEqual(self.c.get("/account").status_code, 200)
         self.assertEqual(altro.get("/account").status_code, 302)
-        self.manda("/account", vecchia="x" * 12, nuova=PASSWORD, ripeti=PASSWORD)
+        self.manda("/account", vecchia="quattro parole a caso", nuova=PASSWORD, ripeti=PASSWORD)
 
     def test_pagine(self):
         p = self.pagina("/")

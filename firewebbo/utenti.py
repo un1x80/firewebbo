@@ -4,12 +4,15 @@ Tre ruoli, ognuno può quello che può il precedente. Una pagina che non è in q
 se ci si dimentica di aggiungerla, resta chiusa.
 """
 import base64
+import functools
 import hashlib
 import hmac
+import ipaddress
 import re
 import secrets
 import struct
 import time
+from pathlib import Path
 
 from . import db
 from .lingua import N
@@ -34,7 +37,8 @@ AMMINISTRATORE = {"backup", "backup_scarica", "backup_ripristina", "versione_rip
 
 FERMO, MASSIMO = 3600, 12 * 3600      # secondi: un accesso si chiude dopo un'ora senza fare niente, e comunque dopo dodici
 NOME = re.compile(r"[\w.@-]{1,40}")
-MINIMA = 10                           # caratteri di una password
+MINIMA, MINIMA_SOLA = 10, 15          # caratteri di una password: con il secondo fattore, e quando è l'unica difesa
+CORTA = 2                             # utenti.cambia: la password è sua ma troppo debole. 1: gliel'ha data un amministratore
 
 
 def serve(pagina, posta=False, azione=None):
@@ -48,6 +52,33 @@ def serve(pagina, posta=False, azione=None):
 
 def basta(utente, ruolo):
     return bool(utente) and LIVELLO.get(utente["ruolo"], -1) >= LIVELLO[ruolo]
+
+
+# ---------- password ----------
+@functools.cache
+def comuni():
+    """Le password più usate, in un file: il controllo resta qui, nessuna password esce da questo PC."""
+    testo = (Path(__file__).parent / "comuni.txt").read_text(encoding="utf-8")
+    return frozenset(r for r in testo.splitlines() if not r.startswith("#"))
+
+
+def minima(utente):
+    return MINIMA if utente and utente["totp"] or obbligatorio() else MINIMA_SOLA
+
+
+def debole(password, nome, lunga):
+    """Perché una password non va bene, None se va bene: (testo, valori)."""
+    if len(password) < lunga:
+        return N("La password deve avere almeno {n} caratteri."), {"n": lunga}
+    p = password.lower()
+    lettere = p.strip("0123456789!?.,;:-_+*#@$%&/()= ")          # password123456! resta password
+    salti = [(ord(b) - ord(a)) for a, b in zip(p, p[1:])]
+    in_fila = sum(x in (0, 1, -1, 9, -9) for x in salti) > len(salti) * 0.7           # 12345678901234, aaaaaaa, abcdefgh
+    pezzo = (p + p).find(p, 1)                                  # pippopippopippo: si ripete ogni 5
+    nomi = {nome.lower(), "firewebbo", "firewallo"}
+    if p in comuni() or lettere in comuni() or lettere in nomi or lettere == "" and len(set(p)) < 8 or len(set(p)) < 5 or in_fila or pezzo <= 8 and pezzo < len(p):
+        return N("Questa password è troppo facile da indovinare: scegline una meno comune, per esempio quattro parole a caso."), {}
+    return None
 
 
 # ---------- accessi aperti ----------
@@ -153,6 +184,40 @@ def senza_fattore(utente):
 
 def obbligatorio():
     return bool(db.riga("SELECT 1 FROM impostazioni WHERE nome='secondo_fattore' AND valore='tutti'"))
+
+
+def rete(indirizzo):
+    """Per contare i tentativi: in IPv6 chi attacca ha un'intera /64, e cambierebbe indirizzo ogni volta."""
+    try:
+        ip = ipaddress.ip_address(indirizzo)
+    except ValueError:
+        return indirizzo or ""
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return str(ip) if ip.version == 4 else str(ipaddress.ip_network((ip, 64), strict=False))
+
+
+class DietroProxy:
+    """Dietro un proxy tutti avrebbero il suo indirizzo: quello vero sta in X-Forwarded-For. Chiunque può scriverlo, quindi vale solo
+    se la richiesta arriva da un proxy dichiarato, e si prende l'ultimo indirizzo che non è un proxy: quelli prima può averli inventati chi chiama."""
+    def __init__(self, dentro, proxy):
+        self.dentro, self.proxy = dentro, [ipaddress.ip_network(p, strict=False) for p in proxy]
+
+    def fidato(self, ip):
+        ip = getattr(ip, "ipv4_mapped", None) or ip
+        return any(ip.version == p.version and ip in p for p in self.proxy)
+
+    def __call__(self, ambiente, inizia):
+        try:
+            ip = ipaddress.ip_address(ambiente.get("REMOTE_ADDR", ""))
+            for altro in reversed(ambiente.get("HTTP_X_FORWARDED_FOR", "").split(",")):
+                if not self.fidato(ip):
+                    break
+                ip = ipaddress.ip_address(altro.strip())
+            ambiente["REMOTE_ADDR"] = str(ip)
+        except ValueError:                # manca, o non è un indirizzo: resta l'ultimo buono
+            if "ip" in locals():
+                ambiente["REMOTE_ADDR"] = str(ip)
+        return self.dentro(ambiente, inizia)
 
 
 def tentativo(*chi):

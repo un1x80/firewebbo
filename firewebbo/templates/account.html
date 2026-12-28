@@ -2,11 +2,12 @@
 {% from '_pezzi.html' import csrf_campo, sessioni_aperte with context %}
 {% block titolo %}{{ _('Account') }}{% endblock %}
 {% block contenuto %}
-{% if utente.cambia %}<p class="avviso medio">{{ _('La password che hai usato è provvisoria: scegline una tua per continuare.') }}</p>{% endif %}
+{% if utente.cambia == 2 %}<p class="avviso medio">{{ _('La tua password è troppo debole per stare da sola. Per continuare scegline una più robusta, oppure') }} <a href="{{ url_for('secondo') }}">{{ _('attiva il secondo fattore') }}</a>.</p>{% elif utente.cambia %}<p class="avviso medio">{{ _('La password che hai usato è provvisoria: scegline una tua per continuare.') }}</p>{% endif %}
 <div class="griglia"><section class="pannello largo5"><header><h2>{{ _('Cambia password') }}</h2></header><form class="dentro" method="post">{{ csrf_campo() }}
   <label>{{ _('Password attuale') }}<input type="password" name="vecchia" required autocomplete="current-password"></label>
-  <label>{{ _('Password nuova, almeno {p1} caratteri', p1=MINIMA) }}<input type="password" name="nuova" required minlength="{{ MINIMA }}" autocomplete="new-password"></label>
-  <label>{{ _('Ripeti la nuova') }}<input type="password" name="ripeti" required minlength="{{ MINIMA }}" autocomplete="new-password"></label>
+  <label>{{ _('Password nuova, almeno {p1} caratteri', p1=minima) }}<input type="password" name="nuova" required minlength="{{ minima }}" autocomplete="new-password"></label>
+  <label>{{ _('Ripeti la nuova') }}<input type="password" name="ripeti" required minlength="{{ minima }}" autocomplete="new-password"></label>
+  <p class="nota">{{ _('Quattro parole a caso vanno benissimo, e si ricordano.') }}{% if not utente.totp and minima > 10 %} {{ _('Con il secondo fattore ne bastano 10.') }}{% endif %}</p>
   <div><button>{{ _('Cambia password') }}</button></div></form></section>
 {% if not utente.cambia %}<section class="pannello largo7"><header><h2>{{ _('I tuoi accessi aperti') }}</h2>{% if sessioni|length > 1 %}<form method="post" action="{{ url_for('sessione_chiudi') }}">{{ csrf_campo() }}<button class="secondario">{{ _('Chiudi tutti gli altri') }}</button></form>{% endif %}</header>
   {{ sessioni_aperte(sessioni, 'account') }}</section>

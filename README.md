@@ -15,7 +15,7 @@ Si collega in SSH ed esegue `firewallo-ctl`.
     ./demo/avvia.sh
 
 Fa partire un Firewallo vero in una rete isolata di questo PC (serve la cartella `../firewallo-27`).
-Utente `demo`, password `demo-firewebbo`.
+Utente `demo`, password `demo-firewebbo-prova`.
 
 ## Usarla
 
@@ -40,6 +40,11 @@ Solo Conferma ne apre una nuova, apposta: così si è sicuri che con le regole i
 Ascolta solo su questo PC. Per usarla dalla rete mettile davanti un proxy https (nginx, Caddy) e avviala con
 `FIREWEBBO_HTTPS=1`: senza https le password passano in chiaro.
 
+Il proxy deve passare l'indirizzo di chi si collega in `X-Forwarded-For` (Caddy lo fa da solo): serve per il registro degli accessi e per
+fermare solo chi sbaglia. Firewebbo ci crede solo se la richiesta arriva dal proxy: su questo PC non c'è altro da fare, se il proxy sta altrove
+o in un altro container scrivi il suo indirizzo o la sua rete in `FIREWEBBO_PROXY` (per esempio `172.18.0.0/16`). Senza, tutti sembrano
+arrivare dal proxy, e cinque password sbagliate fermano tutti per cinque minuti.
+
 ## Utenti e accessi
 
 Gli altri utenti si creano da **Amministrazione → Utenti**: Firewebbo dà una password provvisoria, da cambiare al primo accesso.
@@ -52,6 +57,10 @@ Gli altri utenti si creano da **Amministrazione → Utenti**: Firewebbo dà una 
 
 Ruolo cambiato, utente disattivato o password reimpostata valgono subito, anche per chi è già dentro. Un accesso si chiude dopo un'ora
 senza fare niente, e comunque dopo 12 ore; in **Account** ognuno vede i suoi e li può chiudere. Deve restare sempre un amministratore attivo.
+
+**Password:** almeno 15 caratteri, 10 con il secondo fattore, e non tra le più comuni (l'elenco è in `firewebbo/comuni.txt`: nessuna password esce
+da questo PC). Chi ne ha una più debole la cambia al prossimo accesso, oppure attiva il secondo fattore. Accessi riusciti e rifiutati, con
+l'indirizzo, sono in **Log e rapporti → Operazioni**.
 
 **Secondo fattore:** in **Account → Secondo fattore** si collega un'app per i codici (Aegis, Google Authenticator, ...). Per entrare servono
 password e codice; dieci codici di recupero valgono una volta ciascuno, se si perde il telefono. In **Utenti** un amministratore lo rende

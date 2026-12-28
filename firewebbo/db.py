@@ -5,7 +5,7 @@ Le regole non stanno qui: si leggono sempre dal firewall, così menù e web vedo
 import sqlite3
 import time
 
-from flask import current_app, g
+from flask import current_app, g, has_request_context, request
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS utenti (
@@ -46,6 +46,11 @@ def crea(percorso):
                 raise
     try:
         con.execute("ALTER TABLE utenti ADD COLUMN lingua TEXT NOT NULL DEFAULT ''")      # vuota: quella del browser
+    except sqlite3.OperationalError as e:
+        if "duplicate column" not in str(e):
+            raise
+    try:
+        con.execute("ALTER TABLE registro ADD COLUMN indirizzo TEXT NOT NULL DEFAULT ''")
     except sqlite3.OperationalError as e:
         if "duplicate column" not in str(e):
             raise
@@ -94,5 +99,5 @@ def scrivi(sql, *valori):
 
 
 def registra(utente, firewall, azione, dettaglio="", riuscita=True):
-    scrivi("INSERT INTO registro (quando, utente, firewall, azione, dettaglio, riuscita) VALUES (?,?,?,?,?,?)",
-           int(time.time()), utente, firewall, azione, dettaglio, int(riuscita))
+    scrivi("INSERT INTO registro (quando, utente, firewall, azione, dettaglio, riuscita, indirizzo) VALUES (?,?,?,?,?,?,?)",
+           int(time.time()), utente, firewall, azione, dettaglio, int(riuscita), (request.remote_addr or "") if has_request_context() else "")

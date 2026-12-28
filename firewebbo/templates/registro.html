@@ -1,8 +1,9 @@
 {% extends 'base.html' %}
 {% block titolo %}{{ _('Operazioni') }}{% endblock %}
 {% block contenuto %}
-<section class="pannello">{% if voci %}<div class="scorri"><table class="fitta"><thead><tr><th>{{ _('Quando') }}</th><th>{{ _('Utente') }}</th><th>Firewall</th><th>{{ _('Operazione') }}</th><th>{{ _('Esito') }}</th><th>{{ _('Dettaglio') }}</th></tr></thead><tbody>
-  {% for v in voci %}<tr><td>{{ v.quando|quando }}</td><td>{{ v.utente }}</td><td>{{ v.firewall }}</td><td>{{ _(v.azione) }}</td><td><span class="spia {{ 'bene' if v.riuscita else 'male' }}">{{ _('Riuscita') if v.riuscita else _('Non riuscita') }}</span></td><td class="mono taglia">{{ _(v.dettaglio) }}</td></tr>{% endfor %}
+{% if puo('utenti') %}<form class="barra"><label>{{ _('Mostra') }}<select name="quali"><option value="">{{ _('Tutto') }}</option><option value="modifiche"{% if quali == 'modifiche' %} selected{% endif %}>{{ _('Solo le modifiche') }}</option><option value="accessi"{% if quali == 'accessi' %} selected{% endif %}>{{ _('Solo gli accessi') }}</option></select></label><button class="secondario">{{ _('Mostra') }}</button></form>{% endif %}
+<section class="pannello">{% if voci %}<div class="scorri"><table class="fitta"><thead><tr><th>{{ _('Quando') }}</th><th>{{ _('Utente') }}</th>{% if puo('utenti') %}<th>{{ _('Da') }}</th>{% endif %}<th>Firewall</th><th>{{ _('Operazione') }}</th><th>{{ _('Esito') }}</th><th>{{ _('Dettaglio') }}</th></tr></thead><tbody>
+  {% for v in voci %}<tr><td>{{ v.quando|quando }}</td><td>{{ v.utente }}</td>{% if puo('utenti') %}<td class="mono">{{ v.indirizzo or '—' }}</td>{% endif %}<td>{{ v.firewall or '—' }}</td><td>{{ _(v.azione) }}</td><td><span class="spia {{ 'bene' if v.riuscita else 'male' }}">{{ _('Riuscita') if v.riuscita else _('Non riuscita') }}</span></td><td class="mono taglia">{{ _(v.dettaglio) }}</td></tr>{% endfor %}
   </tbody></table></div>{% else %}<p class="vuoto">{{ _('Ancora nessuna operazione.') }}</p>{% endif %}</section>
 <p class="fondo nota">{{ _('Solo quello che è stato fatto da Firewebbo, non dal menù di Firewallo.') }}</p>
 {% endblock %}

@@ -26,6 +26,7 @@ SECONDI_PROVA = 60
 ATTESA_LUNGA = 240  # Suricata riprova tutte le firme: con l'IPS acceso ci mette anche più di un minuto
 PERIODI_IPS = {k: v for k, v in regole.PERIODI.items() if k != "1m"}      # Suricata: avvisi e siti bloccati
 MASSIMO = 64 * 1024  # file modificabili e backup: viaggiano come argomento di un comando
+ACCESSI = ("Entrato", "Uscito", "Accesso rifiutato")      # voci del registro
 ATTESA_CODICE = 300  # secondi per scrivere il codice dopo la password
 PASSWORD_FINTA = generate_password_hash(secrets.token_hex())
 
@@ -93,6 +94,10 @@ def crea_app(cartella=None):
         SESSION_COOKIE_NAME="firewebbo", SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
         SESSION_COOKIE_SECURE=os.environ.get("FIREWEBBO_HTTPS") == "1",
         PERMANENT_SESSION_LIFETIME=utenti.MASSIMO, MAX_CONTENT_LENGTH=256 * 1024)
+    # Con https davanti c'è un proxy: di solito su questo PC, se no FIREWEBBO_PROXY dice da quali indirizzi arriva
+    proxy = os.environ.get("FIREWEBBO_PROXY", "127.0.0.1 ::1" if os.environ.get("FIREWEBBO_HTTPS") == "1" else "").replace(",", " ").split()
+    if proxy:
+        app.wsgi_app = utenti.DietroProxy(app.wsgi_app, proxy)
     app.teardown_appcontext(db.chiudi)
     app.jinja_env.filters["quando"] = lingua.data
     app.jinja_env.filters["migliaia"] = lingua.numero
@@ -111,7 +116,7 @@ def crea_app(cartella=None):
         pagina, argomenti = app.url_map.bind("").match(urlsplit(indirizzo).path)
         return puo(pagina, azione=argomenti.get("azione"))
 
-    app.jinja_env.globals.update(puo=puo, apribile=apribile, RUOLI=utenti.RUOLI, COSA_PUO=utenti.COSA_PUO, MINIMA=utenti.MINIMA)
+    app.jinja_env.globals.update(puo=puo, apribile=apribile, RUOLI=utenti.RUOLI, COSA_PUO=utenti.COSA_PUO)
     app.jinja_env.filters["programma"] = utenti.programma
 
     # ---------- accesso ----------
@@ -131,7 +136,8 @@ def crea_app(cartella=None):
         if g.utente is None:
             return redirect(url_for("entra"))
         # Una password data da un amministratore serve solo a sceglierne una propria
-        if g.utente["cambia"] and request.endpoint not in ("account", "esci"):
+        # Se invece è sua ma debole, può anche attivare il secondo fattore
+        if g.utente["cambia"] and request.endpoint not in ("account", "esci", *(("secondo", "secondo_azione") if g.utente["cambia"] == utenti.CORTA else ())):
             return redirect(url_for("account"))
         if not g.utente["cambia"] and not g.utente["totp"] and request.endpoint not in ("secondo", "secondo_azione", "esci") and utenti.obbligatorio():
             return redirect(url_for("secondo"))
@@ -163,25 +169,38 @@ def crea_app(cartella=None):
         if g.utente:
             return redirect(url_for("panoramica"))
         if request.method == "POST":
-            segnato = utenti.tentativo(request.remote_addr)
+            segnato, nome = utenti.tentativo(utenti.rete(request.remote_addr)), request.form.get("nome", "")
             if segnato is None:
+                rifiutato(None, N("troppi tentativi"))
                 flash("Troppi tentativi: riprova tra qualche minuto.", "male")
                 return render_template("entra.html"), 429
-            trovato = db.riga("SELECT * FROM utenti WHERE nome=?", request.form.get("nome", ""))
+            trovato = db.riga("SELECT * FROM utenti WHERE nome=?", nome)
             # Il controllo si fa anche se il nome non esiste: il tempo di risposta non lo rivela
             giusta = check_password_hash(trovato["password"] if trovato else PASSWORD_FINTA,
                                          request.form.get("password", ""))
             if trovato and giusta and trovato["attivo"]:
                 utenti.giusto(segnato)
                 if not trovato["totp"]:
+                    # Qui la password si conosce: se è debole per stare da sola, la prima cosa da fare è cambiarla
+                    if not trovato["cambia"] and utenti.debole(request.form["password"], nome, utenti.minima(trovato)):
+                        db.scrivi("UPDATE utenti SET cambia=? WHERE id=?", utenti.CORTA, trovato["id"])
                     return accesso(trovato)
                 # Non è ancora un accesso: dice solo che la password è giusta, e quale. Se intanto cambia non vale più
                 session["meta"] = {"id": trovato["id"], "password": utenti.impronta(trovato["password"]), "scade": int(time.time()) + ATTESA_CODICE}
                 return redirect(url_for("entra_codice"))
+            rifiutato(trovato, N("password sbagliata") if trovato and trovato["attivo"] else N("utente disattivato") if trovato else N("nome sconosciuto"))
             flash("Nome o password sbagliati.", "male")
         return render_template("entra.html", vuoto=not db.righe("SELECT 1 FROM utenti LIMIT 1"))
 
-    def accesso(u):
+    def rifiutato(u, perche):
+        """Il nome solo se esiste: chi sbaglia casella ci scrive la password, e finirebbe nel registro."""
+        # Con troppi tentativi una riga basta: se no chi insiste riempie il registro
+        if perche != "troppi tentativi" or not db.riga("SELECT 1 FROM registro WHERE azione='Accesso rifiutato' AND dettaglio=? AND indirizzo=? AND quando>?",
+                                                       perche, request.remote_addr or "", int(time.time()) - utenti.FINESTRA):
+            db.registra(u["nome"] if u else "—", "", "Accesso rifiutato", perche, False)
+
+    def accesso(u, come=N("con la password")):
+        db.registra(u["nome"], "", "Entrato", come)
         chiesta = session.get("lingua")            # scelta poco fa in questa pagina: diventa la sua
         session.clear()
         if chiesta:
@@ -199,13 +218,15 @@ def crea_app(cartella=None):
             return redirect(url_for("entra"))
         if request.method == "POST":
             # Anche per utente: chi ha la password non può provare i codici da tanti indirizzi
-            segnato = utenti.tentativo(request.remote_addr, f"codice:{u['id']}")
+            segnato = utenti.tentativo(utenti.rete(request.remote_addr), f"codice:{u['id']}")
             if segnato is None:
+                rifiutato(u, N("troppi tentativi"))
                 flash("Troppi tentativi: riprova tra qualche minuto.", "male")
                 return render_template("codice.html"), 429
             if utenti.verifica(u, request.form.get("codice", "")):
                 utenti.giusto(segnato)
-                return accesso(u)
+                return accesso(u, N("con il secondo fattore") if re.fullmatch(r"[\d\s-]+", request.form["codice"]) else N("con un codice di recupero"))
+            rifiutato(u, N("password giusta, codice sbagliato"))
             flash("Codice sbagliato o già usato. Aspetta il prossimo, e controlla che l'ora del telefono sia giusta.", "male")
         return render_template("codice.html")
 
@@ -223,6 +244,7 @@ def crea_app(cartella=None):
     @app.post("/esci")
     def esci():
         db.scrivi("DELETE FROM sessioni WHERE id=?", g.utente["sessione"])
+        db.registra(g.utente["nome"], "", "Uscito")
         session.clear()
         return redirect(url_for("entra"))
 
@@ -1262,8 +1284,11 @@ def crea_app(cartella=None):
     # ---------- registro ----------
     @app.get("/registro")
     def registro():
-        return render_template("registro.html", pagina="registro",
-                               voci=db.righe("SELECT * FROM registro ORDER BY id DESC LIMIT 200"))
+        """Le modifiche e gli accessi, insieme o separati. Gli accessi, con gli indirizzi, solo agli amministratori."""
+        quali = request.args.get("quali", "") if puo("utenti") else "modifiche"
+        filtro = {"modifiche": f"WHERE azione NOT IN {ACCESSI}", "accessi": f"WHERE azione IN {ACCESSI}"}.get(quali, "")
+        return render_template("registro.html", pagina="registro", quali=quali if filtro else "",
+                               voci=db.righe(f"SELECT * FROM registro {filtro} ORDER BY id DESC LIMIT 200"))
 
     # ---------- firewall collegati ----------
     @app.get("/firewall")
@@ -1423,8 +1448,8 @@ def crea_app(cartella=None):
             nuova = request.form.get("nuova", "")
             if not sono_io(request.form.get("vecchia", "")):
                 pass
-            elif len(nuova) < utenti.MINIMA:
-                flash("La password nuova deve avere almeno {n} caratteri.", "male", n=utenti.MINIMA)
+            elif perche := utenti.debole(nuova, g.utente["nome"], utenti.minima(g.utente)):
+                flash(perche[0], "male", **perche[1])
             elif nuova == request.form.get("vecchia"):
                 flash("La password nuova è uguale a quella attuale.", "male")
             elif nuova != request.form.get("ripeti"):
@@ -1436,7 +1461,7 @@ def crea_app(cartella=None):
                 flash("Password cambiata. Gli altri accessi aperti sono stati chiusi.", "bene")
             return redirect(url_for("account"))
         return render_template("account.html", pagina="account", sessioni=utenti.aperte(g.utente["id"]),
-                               recuperi=utenti.recuperi(g.utente["id"]))
+                               recuperi=utenti.recuperi(g.utente["id"]), minima=utenti.minima(g.utente))
 
     def sono_io(password, codice=None):
         """Chi è già dentro lo dimostra di nuovo, prima di toccare password e secondo fattore. Se no scrive perché."""
@@ -1476,7 +1501,7 @@ def crea_app(cartella=None):
                 flash("Codice sbagliato o già usato. Aspetta il prossimo, e controlla che l'ora del telefono sia giusta.", "male")
             else:
                 utenti.giusto(segnato)
-                db.scrivi("UPDATE utenti SET totp=?, totp_nuovo='', totp_passo=? WHERE id=?", nuovo, passo, io)
+                db.scrivi("UPDATE utenti SET totp=?, totp_nuovo='', totp_passo=?, cambia=CASE cambia WHEN ? THEN 0 ELSE cambia END WHERE id=?", nuovo, passo, utenti.CORTA, io)
                 utenti.chiudi_tutte(io, tranne=g.utente["sessione"])
                 db.registra(g.utente["nome"], "", "Secondo fattore attivato", N("il suo"))
                 return pagina_secondo(codici=utenti.nuovi_recuperi(io))
@@ -1486,6 +1511,8 @@ def crea_app(cartella=None):
             abort(404)
         elif azione == "togli" and utenti.obbligatorio():
             flash("Il secondo fattore è obbligatorio: puoi cambiare telefono, non toglierlo.", "male")
+        elif azione == "togli" and len(request.form.get("password", "")) < utenti.MINIMA_SOLA:
+            flash("Senza secondo fattore la password deve avere almeno {n} caratteri: prima cambiala.", "male", n=utenti.MINIMA_SOLA)
         elif sono_io(request.form.get("password", ""), scritto):
             if azione == "inizia":
                 db.scrivi("UPDATE utenti SET totp_nuovo=? WHERE id=?", utenti.nuovo_segreto(), io)
@@ -1608,9 +1635,11 @@ def crea_app(cartella=None):
         """Crea un amministratore, oppure dà una password nuova a un utente, lo riattiva e toglie il secondo fattore: è la via per rientrare."""
         import click
         nome = click.prompt(T("Nome")).strip()
-        password = click.prompt(T("Password (almeno {n} caratteri)", n=utenti.MINIMA), hide_input=True, confirmation_prompt=True)
-        if not utenti.NOME.fullmatch(nome) or len(password) < utenti.MINIMA:
-            raise click.ClickException(T("Serve un nome (lettere, numeri e . _ - @), e una password di almeno {n} caratteri.", n=utenti.MINIMA))
+        password = click.prompt(T("Password (almeno {n} caratteri)", n=utenti.MINIMA_SOLA), hide_input=True, confirmation_prompt=True)
+        if not utenti.NOME.fullmatch(nome):
+            raise click.ClickException(T("Serve un nome: lettere, numeri e . _ - @, al massimo 40 caratteri."))
+        if perche := utenti.debole(password, nome, utenti.MINIMA_SOLA):
+            raise click.ClickException(T(perche[0], **perche[1]))
         db.scrivi("INSERT INTO utenti (nome, password, ruolo) VALUES (?,?,'amministratore') "
                   "ON CONFLICT(nome) DO UPDATE SET password=excluded.password, attivo=1, cambia=0", nome, generate_password_hash(password))
         numero = db.riga("SELECT id FROM utenti WHERE nome=?", nome)["id"]
