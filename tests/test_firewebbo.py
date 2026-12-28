@@ -686,7 +686,7 @@ class Pagine(unittest.TestCase):
             c = firewebbo.crea_app(d).test_client()
             self.assertIn("./avvia.sh utente", c.get("/entra").text)
             with mock.patch.dict(os.environ, FIREWEBBO_CONTAINER="1"):
-                self.assertIn("./docker.sh utente", c.get("/entra").text)
+                self.assertIn("./docker.sh user", c.get("/entra").text)
 
     # ---------- strumenti ----------
     def test_strumenti_comandi(self):

@@ -4,11 +4,11 @@
 	skip_install_trust
 	auto_https disable_redirects
 	# Se si entra con l'IP il browser non dice il nome del server: usa comunque questo certificato
-	default_sni {$FIREWEBBO_NOME}
+	default_sni {$FIREWEBBO_HOST}
 }
 
-https://{$FIREWEBBO_NOME}:{$FIREWEBBO_PORTA} {
+https://{$FIREWEBBO_HOST}:{$FIREWEBBO_PORT} {
 	tls {$FIREWEBBO_TLS}
 	encode gzip
-	reverse_proxy 127.0.0.1:{$FIREWEBBO_PORTA_INTERNA}
+	reverse_proxy 127.0.0.1:{$FIREWEBBO_INTERNAL_PORT}
 }

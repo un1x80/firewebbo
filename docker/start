@@ -1,0 +1,3 @@
+#!/bin/sh
+umask 077
+exec gunicorn --workers 2 --threads 4 --timeout 90 --worker-tmp-dir /dev/shm --bind "127.0.0.1:${FIREWEBBO_INTERNAL_PORT:-8090}" 'firewebbo:crea_app()'

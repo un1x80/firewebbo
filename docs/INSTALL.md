@@ -38,7 +38,7 @@ With `internal` the browser warns that it does not know the certificate. To remo
 - **Chrome:** **Settings → Privacy and security → Security → Manage certificates**.
 
 Accepting the exception by hand is not enough: the certificate changes every 12 hours. The authority you import lasts about 10 years.
-If you lose the file: `./docker.sh certificato`.
+If you lose the file: `./docker.sh certificate`.
 
 ## Connecting the first firewall
 
@@ -50,10 +50,10 @@ If you lose the file: `./docker.sh certificato`.
 
 | Command | What it does |
 |---|---|
-| `./docker.sh utente` | creates an administrator; with an existing name it sets a new password and removes the second factor |
+| `./docker.sh user` | creates an administrator; with an existing name it sets a new password and removes the second factor |
 | `./docker.sh backup` | saves everything in `firewebbo-<date>.tar.gz`. Firewebbo stops for a few seconds |
-| `./docker.sh ripristina <file>` | restores a backup. First it saves the present data in `firewebbo-prima-<date>.tar.gz` |
-| `./docker.sh aggiorna` | takes a backup, downloads the new version and restarts |
+| `./docker.sh restore <file>` | restores a backup. First it saves the present data in `firewebbo-before-<date>.tar.gz` |
+| `./docker.sh update` | takes a backup, downloads the new version and restarts |
 | `docker compose logs -f` | shows what is going on |
 | `docker compose down` | stops everything; the data stay. `./docker.sh` starts it again |
 
@@ -66,15 +66,15 @@ The certificate is not in the backup: a new computer creates another one, to be 
 
     git log --oneline                         # pick the version
     git checkout <version>
-    ./docker.sh ripristina firewebbo-<date>.tar.gz
+    ./docker.sh restore firewebbo-<date>.tar.gz
 
-To get updates again: `git checkout main`, then `./docker.sh aggiorna`.
+To get updates again: `git checkout main`, then `./docker.sh update`.
 
 ## Moving from Firewebbo without Docker
 
 Stop the present one (Ctrl+C where you started `./avvia.sh`), then:
 
-    ./docker.sh importa /path/to/firewebbo/dati
+    ./docker.sh import /path/to/firewebbo/dati
 
 Users, firewalls and key stay the same: nothing to change on the firewalls. The old `dati` folder is not touched.
 The address of Firewebbo changes, so **BlueView has to be connected again** from its page.
@@ -85,12 +85,12 @@ Edit `.env` and run `./docker.sh` again.
 
 | Entry | Meaning |
 |---|---|
-| `FIREWEBBO_NOME` | address or name in the browser |
-| `FIREWEBBO_PORTA` | https port |
+| `FIREWEBBO_HOST` | address or name in the browser |
+| `FIREWEBBO_PORT` | https port |
 | `FIREWEBBO_TLS` | `internal`, or an email for Let's Encrypt |
-| `FIREWEBBO_PORTA_INTERNA` | port between Caddy and Firewebbo, on this computer only: change it if it is taken |
-| `FIREWEBBO_FUSO` | time zone, for example `Europe/Rome` |
-| `FIREWEBBO_LINGUA` | language of the terminal messages: `it` or `en` |
+| `FIREWEBBO_INTERNAL_PORT` | port between Caddy and Firewebbo, on this computer only: change it if it is taken |
+| `FIREWEBBO_TZ` | time zone, for example `Europe/Rome` |
+| `FIREWEBBO_LANG` | language of the terminal messages: `it` or `en` |
 
 ## If something goes wrong
 
@@ -98,12 +98,12 @@ Edit `.env` and run `./docker.sh` again.
 |---|---|
 | It does not start | `docker compose logs`: usually a port is taken. Change it in `.env` |
 | The browser does not reach the page | the firewall of this computer (ufw, firewalld) must let the https port in |
-| Certificate error, or the page does not open | the address in the browser must be exactly the one in `FIREWEBBO_NOME` |
+| Certificate error, or the page does not open | the address in the browser must be exactly the one in `FIREWEBBO_HOST` |
 | The second factor code is refused | the clock of this computer must be right |
 | Let's Encrypt gives no certificate | the name must point here and 443 must be reachable from the internet: `docker compose logs caddy` |
 
 ## How it is made
 
 Two containers: **Firewebbo**, listening on `127.0.0.1` only, and **Caddy**, which puts https in front of it. Firewebbo runs as an unprivileged user;
-both containers have their program files read-only. The data are in the `firewebbo_dati` volume, the certificates in `firewebbo_certificati`.
+both containers have their program files read-only. The data are in the `firewebbo_data` volume, the certificates in `firewebbo_certs`.
 They use the computer's network, not Docker's, because Firewebbo must know which address the firewalls see it from, and who is connecting.

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Crea un amministratore, o dà una password nuova a un utente che c'è già:  docker compose exec firewebbo user
+umask 077
+exec flask --app firewebbo:crea_app utente
