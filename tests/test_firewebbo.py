@@ -7,6 +7,7 @@ import io
 import os
 import re
 import shlex
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -18,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 import firewebbo
-from firewebbo import db, lingua, regole, utenti
+from firewebbo import db, lingua, qr, regole, utenti
 from firewebbo.firewall import HOST, ErroreFirewall, Firewall, NonRaggiungibile, crea_chiave
 from werkzeug.security import generate_password_hash
 
@@ -377,6 +378,7 @@ class Pagine(unittest.TestCase):
     def via(self, n):
         with self.app.app_context():
             db.scrivi("DELETE FROM sessioni WHERE utente=?", n)
+            db.scrivi("DELETE FROM recupero WHERE utente=?", n)
             db.scrivi("DELETE FROM utenti WHERE id=?", n)
 
     def accedi(self, c, nome, password=PASSWORD):
@@ -402,7 +404,7 @@ class Pagine(unittest.TestCase):
         provati = 0
         with mock.patch("firewebbo.firewall.Firewall.esegui", side_effect=AssertionError("comando partito")):
             for r in self.app.url_map.iter_rules():
-                if "POST" not in r.methods or r.endpoint in utenti.SENZA_ACCESSO | {"account", "esci", "sessione_chiudi"}:
+                if "POST" not in r.methods or r.endpoint in utenti.SENZA_ACCESSO | {"account", "esci", "sessione_chiudi", "secondo_azione"}:
                     continue
                 with self.app.test_request_context():
                     dove = r.build({k: v for k, v in valori.items() if k in r.arguments})[1]
@@ -570,6 +572,153 @@ class Pagine(unittest.TestCase):
             capo = db.riga("SELECT * FROM utenti WHERE nome='capo'")
         self.addCleanup(self.via, capo["id"])
         self.assertEqual(capo["ruolo"], "amministratore")
+
+    # ---------- secondo fattore ----------
+    def adesso_vale(self, segreto, scarto=0):
+        return utenti.codice(segreto, int(time.time()) // utenti.PASSO + scarto)
+
+    def con_fattore(self, nome, ruolo="lettura"):
+        """Utente nuovo con il secondo fattore: numero, browser, segreto, codici di recupero."""
+        n, c = self.altro(nome, ruolo)
+        self.posta(c, "/account/secondo/inizia", password=PASSWORD)
+        p = c.get("/account/secondo").get_data(as_text=True)
+        segreto = re.search(r"<code>([A-Z2-7 ]+)</code>", p)[1].replace(" ", "")
+        p = self.posta(c, "/account/secondo/attiva", codice=self.adesso_vale(segreto, -1)).get_data(as_text=True)
+        return n, c, segreto, re.findall(r"<li>((?:[A-Z2-9]{4}-?){3})</li>", p)
+
+    def test_codici_come_da_standard(self):
+        segreto = base64.b32encode(b"12345678901234567890").decode()                       # valori della RFC 6238, ultime 6 cifre
+        for t, atteso in ((59, "287082"), (1111111109, "081804"), (1111111111, "050471"), (1234567890, "005924"), (2000000000, "279037"), (20000000000, "353130")):
+            self.assertEqual(utenti.codice(segreto, t // 30), atteso)
+            for scarto, vale in ((-60, False), (-30, True), (0, True), (30, True), (60, False)) if t > 100 else ():
+                with mock.patch("firewebbo.utenti.time.time", return_value=t + scarto):
+                    self.assertEqual(utenti.passo_giusto(segreto, atteso) is not None, vale, (t, scarto))
+
+    def test_secondo_fattore(self):
+        n, c, segreto, recuperi = self.con_fattore("fio")
+        self.assertEqual(len(set(recuperi)), utenti.QUANTI)
+        with self.app.app_context():
+            salvati = str([tuple(r) for r in db.righe("SELECT * FROM recupero")])
+        self.assertFalse([r for r in recuperi if r in salvati or r.replace("-", "") in salvati])
+        self.posta(c, "/esci")
+        # la password da sola non basta, per nessuna pagina
+        c = self.app.test_client()
+        c.get("/entra")
+        self.assertEqual(self.posta(c, "/entra", nome="fio", password=PASSWORD).headers["Location"], "/entra/codice")
+        for dove in ("/", "/regole", "/account", "/account/secondo", "/traffico/1"):
+            self.assertEqual(c.get(dove).headers["Location"], "/entra", dove)
+        self.assertEqual(self.posta(c, "/account/secondo/togli", password=PASSWORD).headers["Location"], "/entra")
+        self.assertIn("one-time-code", c.get("/entra/codice").get_data(as_text=True))
+        usato = self.adesso_vale(segreto, -1)                                                # già usato per attivarlo
+        for sbagliato in (usato, "", "abc", "12345", "é" * 6):
+            with self.app.app_context():
+                db.scrivi("DELETE FROM accessi_falliti")
+            self.assertIn("Codice sbagliato", self.posta(c, "/entra/codice", codice=sbagliato).get_data(as_text=True), sbagliato)
+        buono = self.adesso_vale(segreto)
+        self.assertEqual(self.posta(c, "/entra/codice", codice=buono[:3] + " " + buono[3:]).headers["Location"], "/")
+        self.assertEqual(c.get("/").status_code, 200)
+        # lo stesso codice una seconda volta no; uno di recupero sì, una volta sola, anche scritto male
+        for codice, entra in ((buono, False), (recuperi[0].lower().replace("-", " "), True), (recuperi[0], False)):
+            c = self.app.test_client()
+            c.get("/entra")
+            self.posta(c, "/entra", nome="fio", password=PASSWORD)
+            self.posta(c, "/entra/codice", codice=codice)
+            self.assertEqual(c.get("/account").status_code, 200 if entra else 302, codice)
+
+    def test_secondo_fattore_non_si_indovina(self):
+        n, _, segreto, _ = self.con_fattore("ghi")
+        with self.app.app_context():
+            db.scrivi("DELETE FROM accessi_falliti")
+        esiti = []
+        for i in range(7):                                                                  # ogni volta da un indirizzo diverso
+            c = self.app.test_client()
+            c.environ_base["REMOTE_ADDR"] = f"192.0.2.{i}"
+            c.get("/entra")
+            self.posta(c, "/entra", nome="ghi", password=PASSWORD)
+            esiti.append(self.posta(c, "/entra/codice", codice="000000").status_code)
+        self.assertEqual(esiti, [200] * 5 + [429] * 2)
+        self.assertEqual(self.posta(c, "/entra/codice", codice=self.adesso_vale(segreto)).status_code, 429)      # neanche con quello giusto
+
+    def test_secondo_fattore_password_cambiata_a_meta(self):
+        n, _, segreto, _ = self.con_fattore("leo")
+        c = self.app.test_client()
+        for sql in ("UPDATE utenti SET password='altra' WHERE id=?", "UPDATE utenti SET attivo=0 WHERE id=?"):
+            with self.app.app_context():
+                db.scrivi("UPDATE utenti SET password=?, attivo=1, totp_passo=0 WHERE id=?", generate_password_hash(PASSWORD), n)
+            c.get("/entra")
+            self.posta(c, "/entra", nome="leo", password=PASSWORD)
+            with self.app.app_context():
+                db.scrivi(sql, n)
+            self.assertEqual(self.posta(c, "/entra/codice", codice=self.adesso_vale(segreto)).headers["Location"], "/entra")
+        with self.app.app_context():
+            db.scrivi("UPDATE utenti SET attivo=1, password=? WHERE id=?", generate_password_hash(PASSWORD), n)
+        c.get("/entra")
+        self.posta(c, "/entra", nome="leo", password=PASSWORD)
+        with mock.patch("firewebbo.time.time", return_value=time.time() + 301):
+            self.assertEqual(c.get("/entra/codice").headers["Location"], "/entra")
+
+    def test_secondo_fattore_cambia_e_togli(self):
+        n, c, segreto, recuperi = self.con_fattore("mia")
+        ha = lambda: self.con_db("SELECT totp FROM utenti WHERE id=?", n)["totp"]
+        for azione in ("inizia", "codici", "togli"):                                         # serve la password e un codice
+            self.posta(c, f"/account/secondo/{azione}", password="sbagliata", codice=recuperi[1])
+            with self.app.app_context():
+                db.scrivi("DELETE FROM accessi_falliti")
+            self.posta(c, f"/account/secondo/{azione}", password=PASSWORD, codice="000000")
+        self.assertEqual((ha(), self.con_db("SELECT totp_nuovo FROM utenti WHERE id=?", n)["totp_nuovo"]), (segreto, ""))
+        with self.app.app_context():
+            db.scrivi("DELETE FROM accessi_falliti")
+        self.posta(c, "/account/secondo/inizia", password=PASSWORD, codice=recuperi[1])       # telefono nuovo
+        self.assertEqual(ha(), segreto)                                                      # il vecchio vale finché non prova l'altro
+        nuovo = self.con_db("SELECT totp_nuovo FROM utenti WHERE id=?", n)["totp_nuovo"]
+        self.posta(c, "/account/secondo/attiva", codice=self.adesso_vale(nuovo))
+        self.assertEqual(ha(), nuovo)
+        self.posta(c, "/account/secondo/togli", password=PASSWORD, codice=recuperi[2])        # quelli di prima non valgono più
+        self.assertEqual(ha(), nuovo)
+        # telefono perso: lo toglie un amministratore, e chi è dentro esce
+        self.assertIn("Secondo fattore tolto: mia", self.manda(f"/utenti/{n}/fattore").get_data(as_text=True))
+        self.assertEqual((ha(), self.con_db("SELECT count(*) AS n FROM recupero WHERE utente=?", n)["n"]), ("", 0))
+        self.assertEqual(c.get("/").headers["Location"], "/entra")
+        self.assertIn("Non attivo", self.pagina("/utenti"))
+
+    def con_db(self, sql, *valori):
+        with self.app.app_context():
+            return db.riga(sql, *valori)
+
+    def test_secondo_fattore_obbligatorio(self):
+        self.assertIn("Prima attiva il tuo", self.manda("/utenti/secondo-fattore", valore="tutti").get_data(as_text=True))
+        _, capo, _, recuperi = self.con_fattore("rea", "amministratore")
+        _, c = self.altro("zoe", "operatore")
+        self.posta(capo, "/utenti/secondo-fattore", valore="tutti")
+        try:
+            for dove in ("/", "/regole", "/account", "/traffico/1"):
+                self.assertEqual(c.get(dove).headers["Location"], "/account/secondo", dove)
+            self.assertEqual(self.posta(c, "/applica").headers["Location"], "/account/secondo")
+            self.assertIn("obbligatorio: attivalo", c.get("/account/secondo").get_data(as_text=True))
+            self.posta(c, "/account/secondo/inizia", password=PASSWORD)
+            segreto = self.con_db("SELECT totp_nuovo FROM utenti WHERE nome='zoe'")["totp_nuovo"]
+            self.posta(c, "/account/secondo/attiva", codice=self.adesso_vale(segreto))
+            self.assertEqual(c.get("/").status_code, 200)
+            self.posta(capo, "/account/secondo/togli", password=PASSWORD, codice=recuperi[0])
+            self.assertTrue(self.con_db("SELECT totp FROM utenti WHERE nome='rea'")["totp"])
+        finally:
+            self.posta(capo, "/utenti/secondo-fattore", valore="")
+        self.assertEqual(self.c.get("/").status_code, 200)
+
+    def test_secondo_fattore_da_terminale(self):
+        n, *_ = self.con_fattore("bob")
+        self.app.test_cli_runner().invoke(args=["utente"], input="bob\nnuova-password-1\nnuova-password-1\n")
+        c = self.app.test_client()
+        self.accedi(c, "bob", "nuova-password-1")
+        self.assertEqual(c.get("/account").status_code, 200)
+
+    @unittest.skipUnless(shutil.which("qrencode"), "manca qrencode")
+    def test_qr(self):
+        for n in (17, 54, 107, 120, 155, 193, 231, 322, 425):
+            testo = ("otpauth://totp/x?secret=abc&" * 20)[:n]
+            loro = subprocess.run(["qrencode", "-8", "-l", "L", "-m", "0", "-t", "ASCIIi", "-o", "-", testo], capture_output=True, text=True).stdout.splitlines()
+            loro = [[r[i:i + 2] != "##" for i in range(0, len(r), 2)] for r in loro]
+            self.assertIn(loro, [[[bool(x) for x in r] for r in qr.matrice(testo, q)] for q in range(8)], n)
 
     def test_cambio_password_chiude_le_altre_sessioni(self):
         altro = self.app.test_client()

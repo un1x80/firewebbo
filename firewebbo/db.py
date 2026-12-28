@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS registro (
 CREATE TABLE IF NOT EXISTS sessioni (          -- accessi aperti: gettone è l'impronta di quello nel cookie
     id INTEGER PRIMARY KEY AUTOINCREMENT, gettone TEXT NOT NULL UNIQUE, utente INTEGER NOT NULL, creata INTEGER NOT NULL, vista INTEGER NOT NULL,
     indirizzo TEXT NOT NULL, programma TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS recupero (utente INTEGER NOT NULL, codice TEXT NOT NULL);   -- impronte dei codici di recupero
+CREATE TABLE IF NOT EXISTS impostazioni (nome TEXT PRIMARY KEY, valore TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS accessi_falliti (quando INTEGER NOT NULL, indirizzo TEXT NOT NULL);
 """
 
@@ -48,7 +50,9 @@ def crea(percorso):
         if "duplicate column" not in str(e):
             raise
     # attivo: può entrare; cambia: deve scegliere la sua password; entrato: ultimo accesso
-    for col in ("attivo INTEGER NOT NULL DEFAULT 1", "cambia INTEGER NOT NULL DEFAULT 0", "entrato INTEGER NOT NULL DEFAULT 0"):
+    for col in ("attivo INTEGER NOT NULL DEFAULT 1", "cambia INTEGER NOT NULL DEFAULT 0", "entrato INTEGER NOT NULL DEFAULT 0",
+                # secondo fattore: il segreto, quello in attesa del primo codice, e l'ultimo passo usato
+                "totp TEXT NOT NULL DEFAULT ''", "totp_nuovo TEXT NOT NULL DEFAULT ''", "totp_passo INTEGER NOT NULL DEFAULT 0"):
         try:
             con.execute(f"ALTER TABLE utenti ADD COLUMN {col}")
         except sqlite3.OperationalError as e:

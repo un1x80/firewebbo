@@ -1,0 +1,10 @@
+<!doctype html><html lang="{{ LINGUA() }}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ _('Entra · Firewebbo, Firewallo UI') }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='stile.css') }}"><link rel="icon" href="{{ url_for('static', filename='icona.svg') }}"></head>
+<body class="ingresso"><main>
+  <div class="marchio"><img src="{{ url_for('static', filename='icona.svg') }}" alt="" width="40" height="40"><span>Fire<b>webbo</b><small>Firewallo UI</small></span></div>
+  {% for tipo, testo in get_flashed_messages(with_categories=true) %}<p class="avviso {{ tipo }}" role="alert">{{ testo }}</p>{% endfor %}
+  <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ _('Codice di 6 cifre') }}<input class="mono" name="codice" required autofocus autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="20"></label>
+    <p class="nota">{{ _("Lo trovi nell'app sul telefono. Se non ce l'hai, scrivi uno dei codici di recupero.") }}</p>
+    <button>{{ _('Accedi') }}</button></form>
+  <a href="{{ url_for('entra') }}">{{ _('Torna indietro') }}</a></main></body></html>

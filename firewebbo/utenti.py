@@ -3,9 +3,12 @@
 Tre ruoli, ognuno può quello che può il precedente. Una pagina che non è in questi elenchi è degli amministratori:
 se ci si dimentica di aggiungerla, resta chiusa.
 """
+import base64
 import hashlib
+import hmac
 import re
 import secrets
+import struct
 import time
 
 from . import db
@@ -17,8 +20,8 @@ COSA_PUO = {"lettura": N("Vede tutto, tranne file e backup. Non cambia niente.")
             "amministratore": N("Tutto: anche rete, file, backup, firewall collegati, utenti e fermare il firewall.")}
 LIVELLO = {r: i for i, r in enumerate(RUOLI)}
 
-SENZA_ACCESSO = {"static", "entra", "cambia_lingua", "blueview_ritorno"}
-LETTURA = {"panoramica", "account", "esci", "sessione_chiudi", "attive", "blueview", "dos", "dpi", "firewall_collegati", "geo", "ips", "log",
+SENZA_ACCESSO = {"static", "entra", "entra_codice", "cambia_lingua", "blueview_ritorno"}
+LETTURA = {"panoramica", "account", "esci", "sessione_chiudi", "attive", "blueview", "dos", "dpi", "firewall_collegati", "geo", "ips", "log", "secondo", "secondo_azione",
            "nat", "nat_traffico", "registro", "regole_inizio", "regole_zona", "regola_traffico", "rete", "rotte", "sdwan", "traffico_live",
            "versioni", "versione"}
 OPERATORE = {"applica", "conferma", "annulla", "salva", "aggiungi", "regola_libera", "regola_nuova", "regola_modifica", "porte", "sposta", "togli",
@@ -27,7 +30,7 @@ OPERATORE = {"applica", "conferma", "annulla", "salva", "aggiungi", "regola_libe
              "siti_salva", "siti_azione", "siti_modifica", "siti_nuova", "versione_salva", "blueview_blocca", "traffico_regola"}
 # I file di Firewallo li esegue root: chi li scrive comanda la macchina, non solo le regole
 AMMINISTRATORE = {"backup", "backup_scarica", "backup_ripristina", "versione_ripristina", "file_inizio", "file", "ferma", "rete_salva",
-                  "firewall_aggiungi", "firewall_azione", "blueview_collega", "blueview_conferma", "utenti", "utente_crea", "utente_azione"}
+                  "firewall_aggiungi", "firewall_azione", "blueview_collega", "blueview_conferma", "utenti", "utente_crea", "utente_azione", "fattore_obbligo"}
 
 FERMO, MASSIMO = 3600, 12 * 3600      # secondi: un accesso si chiude dopo un'ora senza fare niente, e comunque dopo dodici
 NOME = re.compile(r"[\w.@-]{1,40}")
@@ -88,3 +91,81 @@ def programma(testo):
     browser = trova((("Edg", "Edge"), ("OPR", "Opera"), ("Firefox", "Firefox"), ("Chrome", "Chrome"), ("Safari", "Safari")))
     sistema = trova((("Windows", "Windows"), ("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"), ("Mac OS", "macOS"), ("Linux", "Linux")))
     return ", ".join(x for x in (browser, sistema) if x) or testo[:40] or "—"
+
+
+# ---------- secondo fattore ----------
+# Codici di 6 cifre che cambiano ogni 30 secondi (TOTP, RFC 6238), come li fanno tutte le app. Il segreto è in chiaro nel database:
+# serve per controllare il codice, e lì accanto c'è già la chiave SSH del firewall.
+PASSO = 30
+QUANTI = 10                           # codici di recupero
+TENTATIVI, FINESTRA = 5, 300          # sbagli permessi in tanti secondi
+
+
+def codice(segreto, passo):
+    h = hmac.new(base64.b32decode(segreto), struct.pack(">Q", passo), "sha1").digest()
+    i = h[-1] & 15
+    return f"{(int.from_bytes(h[i:i + 4], 'big') & 0x7FFFFFFF) % 1000000:06d}"
+
+
+def passo_giusto(segreto, scritto):
+    """Il passo a cui appartiene il codice, None se è sbagliato. Vale anche quello prima e quello dopo: gli orologi non sono precisi."""
+    ora, trovato = int(time.time()) // PASSO, None
+    for p in (ora - 1, ora, ora + 1):
+        if hmac.compare_digest(codice(segreto, p).encode(), scritto.encode()):
+            trovato = p
+    return trovato
+
+
+def verifica(utente, scritto):
+    """Un codice dell'app o uno di recupero. Ognuno vale una volta: lo decide il database, anche con due richieste insieme."""
+    scritto = re.sub(r"[\s-]", "", scritto).upper()
+    with db.db() as con:
+        if re.fullmatch(r"[0-9]{6}", scritto):
+            p = passo_giusto(utente["totp"], scritto) if utente["totp"] else None
+            return p is not None and con.execute("UPDATE utenti SET totp_passo=? WHERE id=? AND totp=? AND totp_passo<?",
+                                                 (p, utente["id"], utente["totp"], p)).rowcount == 1
+        return con.execute("DELETE FROM recupero WHERE utente=? AND codice=?", (utente["id"], impronta(scritto))).rowcount == 1
+
+
+def nuovo_segreto():
+    return base64.b32encode(secrets.token_bytes(20)).decode()
+
+
+def nuovi_recuperi(utente):
+    """Crea i codici di recupero al posto di quelli di prima. Si vedono solo adesso: nel database va l'impronta."""
+    alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"      # senza I, O, 0 e 1, che si confondono
+    codici = ["-".join("".join(secrets.choice(alfabeto) for _ in range(4)) for _ in range(3)) for _ in range(QUANTI)]
+    with db.db() as con:
+        con.execute("DELETE FROM recupero WHERE utente=?", (utente,))
+        con.executemany("INSERT INTO recupero (utente, codice) VALUES (?,?)", [(utente, impronta(c.replace("-", ""))) for c in codici])
+    return codici
+
+
+def recuperi(utente):
+    return db.riga("SELECT count(*) AS n FROM recupero WHERE utente=?", utente)["n"]
+
+
+def senza_fattore(utente):
+    with db.db() as con:
+        con.execute("UPDATE utenti SET totp='', totp_nuovo='' WHERE id=?", (utente,))
+        con.execute("DELETE FROM recupero WHERE utente=?", (utente,))
+
+
+def obbligatorio():
+    return bool(db.riga("SELECT 1 FROM impostazioni WHERE nome='secondo_fattore' AND valore='tutti'"))
+
+
+def tentativo(*chi):
+    """Segna un tentativo prima di controllarlo, così molti insieme non passano. None se sono troppi; se era giusto va tolto con giusto()."""
+    ora = int(time.time())
+    db.scrivi("DELETE FROM accessi_falliti WHERE quando<?", ora - FINESTRA)
+    righe = [db.scrivi("INSERT INTO accessi_falliti VALUES (?,?)", ora, c) for c in chi]
+    if any(db.riga("SELECT count(*) AS n FROM accessi_falliti WHERE indirizzo=?", c)["n"] > TENTATIVI for c in chi):
+        giusto(righe)                 # chi è già fermo non allunga l'attesa
+        return None
+    return righe
+
+
+def giusto(righe):
+    for r in righe:
+        db.scrivi("DELETE FROM accessi_falliti WHERE rowid=?", r)

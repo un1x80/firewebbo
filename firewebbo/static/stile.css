@@ -80,6 +80,8 @@ td:first-child, th:first-child { padding-left: 16px; } td small { display: block
 .velocita { min-width: 86px; white-space: nowrap; font-variant-numeric: tabular-nums; } .traccia { display: block; width: 100px; height: 22px; } .con-traffico:has(#traffico:not([hidden])) tr[data-interfaccia] { cursor: pointer; } .con-traffico:has(#traffico:not([hidden])) tr.scelta { background: #262626; } td .testo { font: inherit; }
 @media (max-width: 1100px) { .con-traffico { display: block; } .traffico { border-left: 0; border-top: 1px solid var(--linea); } }
 .ruoli { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.qr { display: block; width: 220px; height: 220px; background: #fff; border-radius: 3px; } .qr path { fill: #000; }
+.recuperi { display: grid; grid-template-columns: repeat(2, max-content); gap: 6px 28px; margin: 0; padding: 12px 16px; background: var(--fondo); border: 1px solid var(--linea); font-size: 15px; list-style: none; }
 /* chi può solo guardare non vede i comandi */
 .sola-lettura main form[method=post] button, .sola-lettura main .tendina:has(form[method=post]), .sola-lettura main .fine-riga form[method=post] { display: none; }
 /* righe di regole e NAT: dal colore della zona di origine a quello della destinazione, a metà i due si mescolano */

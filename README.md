@@ -52,7 +52,12 @@ Gli altri utenti si creano da **Amministrazione → Utenti**: Firewebbo dà una 
 
 Ruolo cambiato, utente disattivato o password reimpostata valgono subito, anche per chi è già dentro. Un accesso si chiude dopo un'ora
 senza fare niente, e comunque dopo 12 ore; in **Account** ognuno vede i suoi e li può chiudere. Deve restare sempre un amministratore attivo.
-Se nessuno riesce più a entrare, `./avvia.sh utente` con un nome che c'è già gli dà una password nuova e lo riattiva; con un nome nuovo
+
+**Secondo fattore:** in **Account → Secondo fattore** si collega un'app per i codici (Aegis, Google Authenticator, ...). Per entrare servono
+password e codice; dieci codici di recupero valgono una volta ciascuno, se si perde il telefono. In **Utenti** un amministratore lo rende
+obbligatorio per tutti, o lo toglie a chi è rimasto fuori. L'orologio di questo PC deve essere giusto: i codici dipendono dall'ora.
+
+Se nessuno riesce più a entrare, `./avvia.sh utente` con un nome che c'è già gli dà una password nuova, lo riattiva e toglie il secondo fattore; con un nome nuovo
 crea un amministratore. Gli utenti che c'erano prima dei ruoli restano amministratori.
 
 ## Lingue

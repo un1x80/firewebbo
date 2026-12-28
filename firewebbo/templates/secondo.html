@@ -1,0 +1,28 @@
+{% extends 'base.html' %}
+{% from '_pezzi.html' import csrf_campo with context %}
+{% block titolo %}{{ _('Secondo fattore') }}{% endblock %}
+{% macro prova(azione, testo, stile='') %}<form class="dentro" method="post" action="{{ url_for('secondo_azione', azione=azione) }}">{{ csrf_campo() }}
+  <label>{{ _('Password attuale') }}<input type="password" name="password" required autocomplete="current-password"></label>
+  {% if u.totp %}<label>{{ _('Codice di 6 cifre, o uno di recupero') }}<input class="mono" name="codice" required autocomplete="one-time-code" maxlength="20"></label>{% endif %}
+  <div><button class="{{ stile }}">{{ testo }}</button></div></form>{% endmacro %}
+{% block contenuto %}
+{% if obbligo and not u.totp %}<p class="avviso medio">{{ _('Qui il secondo fattore è obbligatorio: attivalo per continuare.') }}</p>{% endif %}
+<div class="griglia">
+{% if codici %}<section class="pannello largo7"><header><h2>{{ _('Codici di recupero') }}</h2></header><div class="dentro">
+  <p>{{ _h('<b>Salvali adesso, fuori dal telefono: non li vedrai più.</b> Se perdi il telefono, ognuno ti fa entrare una volta al posto del codice.') }}</p>
+  <ul class="recuperi mono">{% for c in codici %}<li>{{ c }}</li>{% endfor %}</ul>
+  <textarea class="nascosto" id="codici" readonly tabindex="-1" aria-hidden="true">{{ codici|join('\n') }}</textarea>
+  <div class="barra"><button type="button" class="secondario" data-copia="#codici">{{ _('Copia') }}</button><a class="bottone" href="{{ url_for('panoramica') }}">{{ _('Li ho salvati') }}</a></div></div></section>
+{% elif qr %}<section class="pannello largo7"><header><h2>{{ _('Collega il telefono') }}</h2></header><div class="dentro"><ol class="passi">
+  <li>{{ _("Apri un'app per i codici: Aegis, Google Authenticator, Microsoft Authenticator o un'altra.") }}</li>
+  <li>{{ _('Aggiungi un account e inquadra questo codice.') }}<svg class="qr" viewBox="0 0 {{ qr[0] }} {{ qr[0] }}" shape-rendering="crispEdges" role="img" aria-label="{{ _('Codice QR per il telefono') }}"><path d="{{ qr[1] }}"/></svg>
+    <details class="nota"><summary>{{ _('Non riesci a inquadrarlo?') }}</summary><p>{{ _('Scrivi questa chiave a mano, a tempo e con 6 cifre:') }} <code>{{ u.totp_nuovo|batch(4)|map('join')|join(' ') }}</code></p></details></li>
+  <li>{{ _("Scrivi qui il codice che l'app ti mostra.") }}<form method="post" action="{{ url_for('secondo_azione', azione='attiva') }}" id="attiva">{{ csrf_campo() }}<label>{{ _('Codice di 6 cifre') }}<input class="mono" name="codice" required inputmode="numeric" autocomplete="one-time-code" maxlength="7"></label></form></li></ol>
+  <div class="barra"><button form="attiva">{{ _('Attiva') }}</button><form method="post" action="{{ url_for('secondo_azione', azione='annulla') }}">{{ csrf_campo() }}<button class="secondario">{{ _('Annulla') }}</button></form></div></div></section>
+{% elif not u.totp %}<section class="pannello largo7"><header><h2>{{ _('Attiva il secondo fattore') }}</h2></header><div class="dentro">
+  <p>{{ _('Per entrare serviranno la password e un codice che cambia ogni 30 secondi, mostrato dal tuo telefono. Così una password scoperta non basta.') }}</p></div>{{ prova('inizia', _('Continua')) }}</section>
+{% else %}<section class="pannello largo4"><header><h2>{{ _('Nuovi codici di recupero') }}</h2></header><div class="dentro"><p>{{ _('Te ne restano {p1} su {p2}. Quelli vecchi smettono di valere.', p1=recuperi, p2=quanti) }}</p></div>{{ prova('codici', _('Crea codici nuovi'), 'secondario') }}</section>
+<section class="pannello largo4"><header><h2>{{ _('Cambia telefono') }}</h2></header><div class="dentro"><p>{{ _('Quello di adesso continua a valere finché non attivi il nuovo.') }}</p></div>{{ prova('inizia', _('Continua'), 'secondario') }}</section>
+{% if not obbligo %}<section class="pannello largo4"><header><h2>{{ _('Togli il secondo fattore') }}</h2></header><div class="dentro"><p>{{ _('Per entrare basterà di nuovo la password.') }}</p></div>{{ prova('togli', _('Togli'), 'pericolo') }}</section>{% endif %}{% endif %}
+</div>
+{% endblock %}

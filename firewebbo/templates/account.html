@@ -10,5 +10,7 @@
   <div><button>{{ _('Cambia password') }}</button></div></form></section>
 {% if not utente.cambia %}<section class="pannello largo7"><header><h2>{{ _('I tuoi accessi aperti') }}</h2>{% if sessioni|length > 1 %}<form method="post" action="{{ url_for('sessione_chiudi') }}">{{ csrf_campo() }}<button class="secondario">{{ _('Chiudi tutti gli altri') }}</button></form>{% endif %}</header>
   {{ sessioni_aperte(sessioni, 'account') }}</section>
-<section class="pannello largo5"><header><h2>{{ _('Il tuo ruolo') }}</h2></header><div class="dentro"><p><b>{{ _(RUOLI[utente.ruolo]) }}</b></p><p class="nota">{{ _(COSA_PUO[utente.ruolo]) }}</p></div></section>{% endif %}</div>
+<section class="pannello largo5"><header><h2>{{ _('Il tuo ruolo') }}</h2></header><div class="dentro"><p><b>{{ _(RUOLI[utente.ruolo]) }}</b></p><p class="nota">{{ _(COSA_PUO[utente.ruolo]) }}</p></div></section>
+<section class="pannello largo7"><header><h2>{{ _('Secondo fattore') }}</h2></header><div class="dentro">{% if utente.totp %}<p><span class="spia bene">{{ _('Attivo') }}</span> {{ _('Codici di recupero rimasti: {p1}', p1=recuperi) }}</p>{% else %}<p><span class="spia medio">{{ _('Non attivo') }}</span> {{ _('Chi scopre la tua password può entrare.') }}</p>{% endif %}
+  <div><a class="bottone{% if utente.totp %} secondario{% endif %}" href="{{ url_for('secondo') }}">{{ _('Gestisci') if utente.totp else _('Attiva') }}</a></div></div></section>{% endif %}</div>
 {% endblock %}
