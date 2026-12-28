@@ -141,3 +141,10 @@ la conferma non può arrivare e dopo 60 secondi tornano quelle di prima.
 ## Prove
 
     .venv/bin/python -m unittest tests/test_lingue.py tests/test_firewebbo.py
+
+## Licenza
+
+Copyright (C) 2026 un1x80. Firewebbo è software libero: puoi ridistribuirlo e modificarlo secondo la GNU General Public License, versione 3 o,
+a tua scelta, una successiva, come [Firewallo](https://github.com/un1x80/firewallo). È distribuito senza alcuna garanzia. Il testo è in [LICENSE](LICENSE).
+
+L'elenco delle password comuni (`firewebbo/comuni.txt`) viene da [SecLists](https://github.com/danielmiessler/SecLists), licenza MIT, riportata nel file.
