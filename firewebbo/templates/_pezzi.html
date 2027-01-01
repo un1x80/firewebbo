@@ -18,7 +18,7 @@
 {% macro campo(etichetta, nome, valore='', esempio='', altro='') %}<label>{{ etichetta }}<input name="{{ nome }}" value="{{ valore or '' }}" placeholder="{{ esempio }}" {{ altro }}></label>{% endmacro %}
 
 {# Un indirizzo, o i paesi di una regola: pagina.js scrive i nomi al posto delle sigle #}
-{% macro luogo(x) %}{% if x.startswith('geo:') %}{% set tranne, codici = x|paesi %}{{ _('Tutti tranne') if tranne else _('Solo') }} <span data-paesi="{{ codici|join(',') }}">{{ codici|join(', ') }}</span>{% else %}{{ x or _('Qualsiasi') }}{% endif %}{% endmacro %}
+{% macro luogo(x, famiglia='') %}{% if x.startswith('geo:') %}{% set tranne, codici = x|paesi %}{{ _('Tutti tranne') if tranne else _('Solo') }} <span data-paesi="{{ codici|join(',') }}">{{ codici|join(', ') }}</span>{% else %}{{ x or (_('Qualsiasi') ~ (' IPv' ~ famiglia if famiglia else '')) }}{% endif %}{% endmacro %}
 
 {# Indirizzo oppure paesi. Dalla parte di internet si può scegliere il paese: "guarda" è il campo che dice da che parte si è, "wan" i valori buoni #}
 {% macro da_dove(etichetta, nome, valore, guarda, wan) %}{% set valore = valore or '' %}{% set geo = valore.startswith('geo:') %}{% set tranne, codici = valore|paesi if geo else (false, []) %}
@@ -31,6 +31,15 @@
 {% macro elenco_paesi() %}{% if d.paesi %}<datalist id="paesi">{% for p in d.paesi.countries %}<option value="{{ p.name }}" data-codice="{{ p.code }}">{{ p.code }}</option>{% endfor %}</datalist>{% endif %}{% endmacro %}
 
 {% macro protocollo(scelto='') %}<label>{{ _('Protocollo') }}<select name="proto"><option value="tcp">TCP</option><option value="udp"{% if scelto == 'udp' %} selected{% endif %}>UDP</option></select></label>{% endmacro %}
+
+{# Per le regole del filtro. pagina.js nasconde le porte con Ping e Tutti #}
+{% macro servizio(scelto='') %}<label>{{ _('Protocollo') }}<select name="proto">{% for k, v in (('tcp', 'TCP'), ('udp', 'UDP'), ('tcpudp', _('TCP e UDP')), ('ping', 'Ping'), ('tutti', _('Tutti'))) %}<option value="{{ k }}"{% if k == scelto %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>{% endmacro %}
+
+{# I blocchi di siti e app guardano solo IPv4 #}
+{% macro siti_ipv6() %}{% if d.stato and d.stato.ipv6 %}<p class="avviso medio">{{ _h('<b>Questi blocchi valgono solo per IPv4.</b> Una macchina che ha anche IPv6 può aprire lo stesso i siti bloccati. Se succede, <a href="{p1}">ferma l\'IPv6 dalla LAN verso internet</a> con una regola: le macchine useranno IPv4.', p1=url_for('regola_nuova', da='lan', a='wan', proto='tutti', famiglia='6', azione='reject', nome='niente IPv6 verso internet', cima=1)) }}</p>{% endif %}{% endmacro %}
+
+{# Per quali versioni di IP vale una regola #}
+{% macro versione_ip(famiglia) %}<span class="ipv" title="{{ _('Vale per IPv{p1}', p1=famiglia) if famiglia else _('Vale per IPv4 e IPv6') }}">{{ 'v' ~ famiglia if famiglia else 'v4+v6' }}</span>{% endmacro %}
 
 {% macro scegli_zona(etichetta, nome, scelta, vuota='', altro='') %}<label>{{ etichetta }}<select name="{{ nome }}" {{ altro }}>{% if vuota %}<option value="">{{ vuota }}</option>{% endif %}{% for z in ZONE %}<option value="{{ z }}"{% if z == scelta %} selected{% endif %}>{{ NOMI[z] }}</option>{% endfor %}</select></label>{% endmacro %}
 

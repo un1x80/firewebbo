@@ -145,6 +145,7 @@ if (modulo) {
     let r;
     try { r = await chiedi(modulo.dataset.avvia, manda()); } catch { r = null; }
     if (!r?.ok) { dici(r?.errore || T("Il firewall non risponde."), "male"); libero(true); return; }
+    if (r.indirizzo) dici(`${T("In corso…")} ${modulo.elements.host.value.trim()} → ${r.indirizzo}`, "medio");
     libero(false); corrente = { id: r.id, fermata: false }; segui(corrente);
   });
   ferma.addEventListener("click", () => { if (corrente) { corrente.fermata = true; chiedi(indirizzo(corrente.id) + "/ferma", manda()).catch(() => {}); } });

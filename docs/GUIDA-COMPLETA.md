@@ -204,9 +204,9 @@ Nell'elenco delle regole la colonna **Traffico** dice quante connessioni ha acce
 |---|---|
 | Centro di controllo | stato del firewall, interfacce, problemi trovati |
 | Log e rapporti | log del firewall, regole caricate, operazioni fatte da Firewebbo e da chi |
-| Strumenti | ping, traceroute, MTR, prova di velocità, DNS, prova di una porta, lanciati **dal firewall** |
+| Strumenti | ping, traceroute, MTR, prova di velocità, DNS, prova di una porta, in IPv4 o IPv6, lanciati **dal firewall** |
 | BlueView | la dashboard di BlueView per il firewall scelto (punto 7) |
-| Regole e NAT | regole, porte pubblicate, regole per paese (GeoIP) |
+| Regole e NAT | regole per IPv4, IPv6 o tutti e due, porte pubblicate, regole per paese (GeoIP) |
 | Protezione DoS, IPS, Blocco siti e app | limiti contro i flood, attacchi riconosciuti da Suricata, siti e servizi da bloccare |
 | Rete | interfacce e zone, rotte statiche, SD-WAN |
 | File | i file di configurazione di Firewallo |

@@ -1,23 +1,24 @@
 {% extends 'base.html' %}
-{% from '_pezzi.html' import icona, zona, csrf_campo, togli, matita, ordine, scegli_zona, azione, luogo with context %}
+{% from '_pezzi.html' import icona, zona, csrf_campo, togli, matita, ordine, scegli_zona, azione, luogo, versione_ip with context %}
 {% block titolo %}{{ _('Regole firewall') }}{% endblock %}
 {% block contenuto %}
 {% if d.stato and d.zone %}
 <form class="barra" id="filtri">
   {{ scegli_zona(_('Origine'), 'da', request.args.get('da'), _('Tutte le zone')) }}{{ scegli_zona(_('Destinazione'), 'a', request.args.get('a'), _('Tutte le zone')) }}
   <label>{{ _('Azione') }}<select name="azione"><option value="">{{ _('Tutte') }}</option><option value="accept"{% if request.args.get('azione') == 'accept' %} selected{% endif %}>{{ _('Accetta') }}</option><option value="blocca"{% if request.args.get('azione') == 'blocca' %} selected{% endif %}>{{ _('Blocca') }}</option></select></label>
+  <label>{{ _('Versione IP') }}<select name="ip"><option value="">{{ _('Tutte') }}</option>{% for v in '46' %}<option value="{{ v }}"{% if request.args.get('ip') == v %} selected{% endif %}>{{ _('Vale per IPv{p1}', p1=v) }}</option>{% endfor %}</select></label>
   <label class="cerca">{{ _('Cerca') }}<input name="cerca" type="search" value="{{ request.args.get('cerca', '') }}" placeholder="{{ _('Nome, indirizzo o porta') }}"></label>
   <div class="destra"><a class="bottone"{% if not puo('regola_nuova') %} hidden{% endif %} id="nuova" href="{{ url_for('regola_nuova') }}">{{ _('Aggiungi regola') }}</a></div>
 </form>
 <section class="pannello"><div class="scorri"><table>
   <thead><tr><th class="numero">N.</th><th>{{ _('Nome') }}</th><th>{{ _('Origine') }}</th><th>{{ _('Destinazione') }}</th><th>{{ _('Servizio') }}</th><th>{{ _('Azione') }}</th><th>{{ _('Traffico') }}</th><th>{{ _('Log') }}</th><th></th></tr></thead><tbody class="gruppo">
   {% for r in righe %}{% if not loop.first and r.zona != loop.previtem.zona %}</tbody><tbody class="gruppo">{% endif %}
-  <tr class="sfuma da-{{ r.zona_da }} a-{{ r.zona_a }}" data-gruppo="{{ r.zona }}/{{ r.catena }}" data-n="{{ r.n if r.tipo == 'rule' }}" id="r-{{ r.zona }}-{{ r.n or 'porte' }}" data-da="{{ r.zona_da }}" data-a="{{ r.zona_a }}" data-azione="{{ 'accept' if r.azione == 'accept' else ('blocca' if r.azione in AZIONI else '') }}" data-cerca="{{ r.nome }} {{ r.testo }} {{ r.zona }}">
+  <tr class="sfuma da-{{ r.zona_da }} a-{{ r.zona_a }}" data-gruppo="{{ r.zona }}/{{ r.catena }}" data-n="{{ r.n if r.tipo == 'rule' }}" id="r-{{ r.zona }}-{{ r.n or 'porte' }}" data-da="{{ r.zona_da }}" data-a="{{ r.zona_a }}" data-azione="{{ 'accept' if r.azione == 'accept' else ('blocca' if r.azione in AZIONI else '') }}" data-ip="{{ r.famiglia or '46' }}" data-cerca="{{ r.nome }} {{ r.testo }} {{ r.zona }}">
     <td class="numero">{{ ordine(loop.index, r, url_for('sposta', zona=r.zona)) }}</td>
     <td class="taglia nome">{% if r.tipo == 'porte' %}{{ _('Porte aperte a tutti') }}{% elif r.tipo == 'rule' %}<b>{{ r.nome or _('Senza nome') }}</b>{% else %}{{ _('Riga scritta a mano') }}{% endif %}{% if r.altro %}<code class="indirizzo">{{ r.altro }}</code>{% endif %}</td>
-    <td>{{ zona(r.zona_da) }}<span class="indirizzo mono{{ ' intero' if r.da|length < 22 and 'geo:' not in r.da }}">{{ luogo(r.da or '') }}{% if r.sorgente %}{{ _(', porta {p1}', p1=r.sorgente) }}{% endif %}</span></td>
-    <td>{{ zona(r.zona_a) }}<span class="indirizzo mono{{ ' intero' if r.a|length < 22 and 'geo:' not in r.a }}">{{ luogo(r.a or '') }}</span></td>
-    <td class="mono">{% if r.tipo == 'porte' %}{% for p, porte in r.gruppi %}<div>{{ p }} {{ porte|join(', ') }}</div>{% endfor %}{% elif r.proto %}{{ r.proto }} {{ r.porta or _('tutte le porte') }}{% elif r.tipo == 'rule' and not r.altro %}{{ _('Tutti') }}{% else %}—{% endif %}</td>
+    <td>{{ zona(r.zona_da) }}<span class="indirizzo mono{{ ' intero' if r.da|length < 22 and 'geo:' not in r.da }}">{{ luogo(r.da or '', r.famiglia if r.scritto_da in OVUNQUE else '') }}{% if r.sorgente %}{{ _(', porta {p1}', p1=r.sorgente) }}{% endif %}</span></td>
+    <td>{{ zona(r.zona_a) }}<span class="indirizzo mono{{ ' intero' if r.a|length < 22 and 'geo:' not in r.a }}">{{ luogo(r.a or '', r.famiglia if r.scritto_a in OVUNQUE else '') }}</span></td>
+    <td class="mono">{% if r.tipo == 'porte' %}{% for p, porte in r.gruppi %}<div>{{ p }} {{ porte|join(', ') }}</div>{% endfor %}{% elif r.proto == 'PING' %}Ping{% elif r.proto %}{{ _('TCP e UDP') if r.proto == 'TCP+UDP' else r.proto }} {{ r.porta or _('tutte le porte') }}{% elif r.tipo == 'rule' and not r.altro %}{{ _('Tutti') }}{% else %}—{% endif %}{% if r.tipo in ('rule', 'porte') %}{{ versione_ip(r.famiglia) }}{% endif %}</td>
     <td>{{ azione(r.azione) }}{% if r.ips %}<small>{{ _('IPS: controlla') if r.ips == 'on' else _('IPS: non controllare') }}</small>{% endif %}{% if r.linea %}<small>{{ _('Linea: {p1}, altrimenti blocca', p1=r.linea) if r.solo else _('Linea: {p1}', p1=r.linea) }}</small>{% endif %}</td>
     <td>{% if r.tipo == 'porte' %}{% set conti = r.conta_porte|map(attribute=2)|reject('none')|list %}<a href="{{ url_for('regola_traffico', zona=r.zona) }}" title="{{ _('Connessioni accettate: vedi quali') }}">{{ conti|sum|migliaia if conti else _('Vedi') }}</a>
       {% elif r.tipo == 'rule' and r.attiva %}<a href="{{ url_for('regola_traffico', zona=r.zona, n=r.n) }}" title="{{ _('Connessioni accettate: vedi quali') if r.azione == 'accept' else _('Pacchetti: vedi quali') }}">{{ r.pacchetti|migliaia if r.pacchetti is not none else _('Vedi') }}</a>
@@ -30,6 +31,6 @@
   </tbody><tbody class="gruppo"><tr id="nessuna" hidden><td></td><td colspan="8" class="vuoto">{{ _('Nessuna regola con questi filtri: quello che non è elencato viene scartato.') }}</td></tr>
   <tr class="fissa"><td class="numero"></td><td>{{ _('Tutto il resto') }}</td><td>{{ _('Tutte le zone') }}</td><td>{{ _('Tutte le zone') }}</td><td>{{ _('Tutti') }}</td><td>{{ azione('drop') }}</td><td><a href="{{ url_for('log', filtro='_DROP') }}">{{ _('Vedi') }}</a></td><td>{{ _('Sì') }}</td><td></td></tr>
   </tbody></table></div></section>
-<p class="fondo nota"><span id="quante" class="intero">{{ _('{p1} regole', p1=(righe|length)) }}</span><span>{{ _("Tra le stesse due zone vince la prima regola che corrisponde: cambia l'ordine con le frecce o trascinando il numero. Le porte aperte a tutti vengono sempre dopo le regole. Traffico: connessioni accettate o pacchetti bloccati da quando le regole sono state caricate; Applica riparte da zero.") }}</span></p>
+<p class="fondo nota"><span id="quante" class="intero">{{ _('{p1} regole', p1=(righe|length)) }}</span><span>{{ _("Tra le stesse due zone vince la prima regola che corrisponde: cambia l'ordine con le frecce o trascinando il numero. Le porte aperte a tutti vengono sempre dopo le regole. Traffico: connessioni accettate o pacchetti bloccati da quando le regole sono state caricate; Applica riparte da zero.") }}</span>{% if not d.stato.ipv6 %}<span>{{ _h('Ora IPv6 è tutto bloccato: si cambia in <a href="{p1}">Interfacce e zone</a>.', p1=url_for('rete')) }}</span>{% endif %}</p>
 {% else %}<section class="pannello"><p class="vuoto">{{ _('Le regole tornano visibili quando il firewall risponde.') }}</p></section>{% endif %}
 {% endblock %}

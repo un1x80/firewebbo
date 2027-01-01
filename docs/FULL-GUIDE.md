@@ -204,9 +204,9 @@ in **Logs and reports → Firewall logs**. Between the same two zones the first 
 |---|---|
 | Control center | firewall status, interfaces, problems found |
 | Logs and reports | firewall logs, loaded rules, operations done from Firewebbo and by whom |
-| Tools | ping, traceroute, MTR, speed test, DNS, port test, run **from the firewall** |
+| Tools | ping, traceroute, MTR, speed test, DNS, port test, over IPv4 or IPv6, run **from the firewall** |
 | BlueView | the BlueView dashboard for the chosen firewall (section 7) |
-| Rules and NAT | rules, published ports, rules by country (GeoIP) |
+| Rules and NAT | rules for IPv4, IPv6 or both, published ports, rules by country (GeoIP) |
 | DoS protection, IPS, Site and app blocking | limits against floods, attacks recognised by Suricata, sites and services to block |
 | Network | interfaces and zones, static routes, SD-WAN |
 | Files | the Firewallo configuration files |

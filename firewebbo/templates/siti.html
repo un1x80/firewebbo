@@ -1,5 +1,5 @@
 {% extends 'base.html' %}
-{% from '_pezzi.html' import csrf_campo, icona, togli, matita with context %}
+{% from '_pezzi.html' import csrf_campo, icona, togli, matita, siti_ipv6 with context %}
 {% block titolo %}{{ _('Blocco siti e app') }}{% endblock %}
 {% macro chi(testo) %}{% if testo == 'any' %}{{ _('Qualsiasi') }}{% else %}{% set si, no = testo|eccezioni %}{% for x in si %}<span class="indirizzo mono">{{ x }}</span>{% else %}{{ _('Tutti') }}{% endfor %}{% if no %}<small>{{ _('tranne') }} <span class="mono">{{ no|join(', ') }}</span></small>{% endif %}{% endif %}{% endmacro %}
 {% block contenuto %}
@@ -13,6 +13,7 @@
   {% if s.old.blocked and s.old.networks %}<p class="nota">{{ _('Ogni rete diventa una regola con gli stessi siti, la stessa porta e lo stesso effetto. Poi le cambi una per una. Succede da solo anche salvando la prima regola nuova.') }}</p>{% endif %}
   <form method="post" action="{{ url_for('siti_azione', azione='trasforma') }}">{{ csrf_campo() }}<button>{{ _('Trasforma in regole') if s.old.blocked and s.old.networks else _('Togli') }}</button></form>{% endif %}</div></section>{% endif %}
 
+{% if attive or (s.old and s.old.networks and s.old.blocked) %}{{ siti_ipv6() }}{% endif %}
 <div class="barra in-mezzo"><h2>{{ _('Regole') }}</h2><span class="nota">{{ _("Se due regole riguardano la stessa connessione basta che una blocchi: l'ordine non conta") }}</span><a class="bottone destra"{% if not puo('siti_nuova') %} hidden{% endif %} href="{{ url_for('siti_nuova') }}">{{ _('Aggiungi regola') }}</a></div>
 <section class="pannello scorri"><table><thead><tr><th>{{ _('Stato') }}</th><th>{{ _('Nome') }}</th><th>{{ _('Azione') }}</th><th>{{ _('Origine') }}</th><th>{{ _('Destinazione') }}</th><th>{{ _('Servizio') }}</th><th>{{ _('Siti e app') }}</th><th></th></tr></thead><tbody>
 {% for r in s.rules %}{% if r.error %}<tr><td><span class="stato male">{{ icona('no') }}{{ _('Sbagliata') }}</span></td><td colspan="6" class="taglia"><code>{{ r.text }}</code><small>{{ _h('{p1}. Questa riga non viene caricata: correggila nel <a href="{p2}">file</a> o eliminala.', p1=r.error, p2=url_for('file', nome='sites')) }}</small></td>

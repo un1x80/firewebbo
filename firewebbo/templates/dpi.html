@@ -1,11 +1,12 @@
 {% extends 'base.html' %}
-{% from '_pezzi.html' import csrf_campo, togli, campo with context %}
+{% from '_pezzi.html' import csrf_campo, togli, campo, siti_ipv6 with context %}
 {% block titolo %}{{ _('Blocco siti e app') }}{% endblock %}
 {% macro servizio(nome, azione, testo) %}<form method="post" action="{{ url_for('dpi_azione', azione=azione) }}">{{ csrf_campo() }}<input type="hidden" name="nome" value="{{ nome }}"><button class="{{ azione }}" data-attesa="{{ _('{p1}: attendi…', p1=nome) }}">{{ _(nome) }}<small>{{ testo }}</small></button></form>{% endmacro %}
 {% block contenuto %}
 {% if d.dpi %}
 {% if not d.dpi.installed %}<p class="avviso medio">{{ _h('Suricata non è installato sul firewall: <code>apt install suricata</code>') }}</p>
 {% elif not d.dpi.active %}<p class="avviso medio">{{ _('Suricata è fermo: si accende al primo blocco o quando aggiungi una rete controllata.') }}</p>{% endif %}
+{% if d.dpi.names %}{{ siti_ipv6() }}{% endif %}
 <div class="griglia">
 <section class="pannello largo8"><header><h2>{{ _('Reti controllate') }}</h2><span class="nota">{{ _('Si aggiungono e si tolgono con Applica') }}</span>{% if puo('file') %}<a href="{{ url_for('file', nome='dpi') }}">{{ _('Apri il file') }}</a>{% endif %}</header>
   <table><thead><tr><th>{{ _('Nome') }}</th><th>{{ _('Traffico') }}</th><th></th></tr></thead><tbody>{% for n in d.dpi.names %}<tr><td><b>{{ n }}</b></td><td class="mono">{% for r in d.dpi.traffic.rules if 'comment "' ~ n ~ '"' in r.text %}{{ r.text.split(' ct state')[0] }}{% endfor %}</td><td class="fine-riga">{{ togli(url_for('dpi_azione', azione='togli'), {'nome': n}, _('Non controllare più «{p1}»?', p1=n)) }}</td></tr>
@@ -14,7 +15,7 @@
   <form class="dentro" method="post" action="{{ url_for('dpi_azione', azione='aggiungi') }}">{{ csrf_campo() }}
     {{ campo(_('Nome, senza spazi'), 'nome', modulo.nome, 'LAN_UFFICIO', 'required pattern=[A-Za-z0-9_]+') }}
     <div class="coppia">{{ campo(_('Rete'), 'da', modulo.da or d.conf.conf.LANRANGE.split()|first, '10.0.0.0/24', 'required') }}{{ campo(_('Verso'), 'a', modulo.a, _('Qualsiasi')) }}
-    <label>{{ _('Protocollo') }}<select name="proto"><option value="">{{ _('TCP e UDP') }}</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>{{ campo(_('Porta'), 'porta', modulo.porta, _('Tutte')) }}</div>
+    <label>{{ _('Protocollo') }}<select name="proto"><option value="">{{ _('TCP e UDP') }}</option><option value="tcp">TCP</option><option value="udp">UDP</option></select></label>{{ campo(_('Porta'), 'porta', modulo.porta, _('Tutte le porte')) }}</div>
     <label class="spunta"><input type="checkbox" name="quic" value="1" checked>{{ _('Rifiuta QUIC, serve per bloccare i siti') }}</label><div><button>{{ _('Aggiungi') }}</button></div></form></section>
 <section class="pannello largo12"><header><h2>{{ _('Servizi bloccati nelle reti controllate') }}</h2><span class="nota">{{ _('Un clic blocca o sblocca, da subito, per le connessioni nuove') }}</span></header><div class="dentro">
   <p>{% if reti %}{{ _h('Ogni blocco vale per tutte queste reti insieme: <b class="mono">{p1}</b>. Al resto del traffico i blocchi non si applicano.', p1=(reti|join(', '))) }}{% else %}{{ _('Nessuna rete controllata: i blocchi non hanno effetto finché non ne aggiungi una.') }}{% endif %}</p>

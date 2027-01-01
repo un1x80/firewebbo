@@ -102,7 +102,7 @@ def crea_app(cartella=None):
     app.jinja_env.filters["migliaia"] = lingua.numero
     app.jinja_env.filters["paesi"] = regole.paesi
     app.jinja_env.filters["eccezioni"] = regole.eccezioni
-    app.jinja_env.globals.update(ZONE=regole.ZONE, NOMI=regole.NOMI, AZIONI=regole.AZIONI, separa=regole.separa,
+    app.jinja_env.globals.update(ZONE=regole.ZONE, NOMI=regole.NOMI, AZIONI=regole.AZIONI, OVUNQUE=regole.OVUNQUE, separa=regole.separa,
                                  _=lingua.html, _h=lingua.html_ricco, LINGUA=lingua.scelta, LINGUE=lingua.NOMI,
                                  TESTI_JS=lambda: {t: T(t) for t in lingua.NELLA_PAGINA})
 
@@ -427,8 +427,10 @@ def crea_app(cartella=None):
         da, a = request.args.get("da", "lan"), request.args.get("a", "wan")
         if f"{da}2{a}" not in ZONE_VALIDE:
             abort(404)
+        # Anche già compilata da un link: un avviso può proporre la regola che serve
+        proposta = {k: request.args[k] for k in ("nome", "proto", "famiglia", "azione", "cima") if k in request.args}
         return render_template("regola.html", pagina="regole", d=leggi(SCELTE_REGOLA), da=da, a=a, cambio=None, semplice=True,
-                               libera=request.args.get("come") == "testo", modulo=scritto_prima())
+                               libera=request.args.get("come") == "testo", modulo=scritto_prima() or proposta)
 
     @app.get("/regole/<zona>/<int:n>")
     @serve_firewall
@@ -492,20 +494,32 @@ def crea_app(cartella=None):
     @serve_firewall
     def aggiungi(zona=None):
         zona = zona_scelta(zona)
-        f = campi("proto", "porta", "da", "a", "sorgente", "nome", "azione", "log", "n", "cima", "ips", "linea", "solo")
+        f = campi("proto", "porta", "da", "a", "sorgente", "nome", "azione", "log", "n", "cima", "ips", "linea", "solo", "famiglia")
+        if f["proto"] not in regole.PROTOCOLLI:
+            abort(400)
         if not con_paesi(f, "da", "a"):
             return riapri_regola(zona, f)
-        comando = [f["proto"], f["porta"] or "any"]
-        con_parole(comando, f, ("from", "da"), ("to", "a"), ("sport", "sorgente"), ("comment", "nome"))
-        if f["log"]:
-            comando.append("log")
-        azione = f["azione"] if f["azione"] in regole.AZIONI else "accept"
-        if azione == "accept":
-            con_parole(comando, f, ("ips", "ips"))
-            if f["linea"] and regole.sceglie_linea(zona):
-                comando += ["sdwan", f["linea"]] + (["only"] if f["solo"] else [])
-        comando.append(azione)
-        return scrivi_regola(zona, f, comando)
+        try:
+            righe = regole.da_scrivere(f, zona)
+        except regole.ErroreModulo as e:
+            flash(e.args[0], "male", **e.valori)
+            return riapri_regola(zona, f)
+        prima, *dopo = righe
+        if not dopo:
+            return scrivi_regola(zona, f, prima[1])
+        # Una regola IPv4 e una IPv6: la seconda va subito sotto la prima
+        fatta = scrivi_regola(zona, f, prima[1], fatto=N("Regola IPv4 scritta."), numero=True)
+        if not isinstance(fatta, int):
+            return fatta
+        for campi_regola, parole in dopo:
+            campi_regola = {**campi_regola, "n": ""}
+            nuova = scrivi_regola(zona, campi_regola, parole, fatto=N("Regola IPv6 scritta. Non sono ancora attive: premi Applica."), numero=True)
+            if not isinstance(nuova, int):
+                flash("La regola IPv4 è scritta, quella IPv6 no: qui c'è solo quella che manca.", "male")
+                return nuova
+            if f["n"] and nuova > fatta + 1:
+                agisci("Regola spostata", f"{zona}: {nuova} → {fatta + 1}", "move", zona, nuova, fatta + 1)
+        return redirect(url_for("regole_inizio", _anchor=f"r-{zona}-{fatta}"))
 
     def riapri_regola(zona, f):
         session["modulo"] = f  # non si riscrive tutto da capo
@@ -514,18 +528,21 @@ def crea_app(cartella=None):
         da, a = regole.separa(zona)
         return redirect(url_for("regola_nuova", da=da, a=a, come="testo" if "testo" in f else None))
 
-    def scrivi_regola(zona, f, parole):
-        """Aggiunge la regola, o con f["n"] la mette al posto di quella."""
+    def scrivi_regola(zona, f, parole, fatto=None, numero=False):
+        """Aggiunge la regola, o con f["n"] la mette al posto di quella. Dice dove andare, o con numero=True che numero ha se è riuscita."""
+        detto = fatto and T(fatto)
         if f["n"]:
             if not (n := ancora(lambda r: r["zones"][0]["rules"], ["list", zona])):
                 return redirect(url_for("regole_inizio"))
-            fatto = cambia("Regola modificata", f"{zona} {n}: {' '.join(parole)}", "edit", zona, n, *parole)
+            fatto = cambia("Regola modificata", f"{zona} {n}: {' '.join(parole)}", "edit", zona, n, *parole, fatto=detto)
         else:
-            fatto = cambia("Regola aggiunta", f"{zona}: {' '.join(parole)}", "add", zona, *parole)
+            fatto = cambia("Regola aggiunta", f"{zona}: {' '.join(parole)}", "add", zona, *parole, fatto=detto)
         if fatto and not f["n"] and request.form.get("cima") and str(fatto.get("n", "1")).isdigit() and int(fatto["n"]) > 1:
             # in cima alla catena: nft usa la prima regola che corrisponde (blocchi proposti da BlueView)
             if agisci("Regola spostata in cima", f"{zona}: {fatto['n']} → 1", "move", zona, int(fatto["n"]), 1):
                 fatto["n"] = 1
+        if fatto and numero and str(f["n"] or fatto.get("n", "")).isdigit():
+            return int(f["n"] or fatto["n"])
         if fatto:
             return redirect(url_for("regole_inizio", _anchor=f"r-{zona}-{f['n'] or fatto.get('n', '')}"))
         return riapri_regola(zona, f)
@@ -541,7 +558,7 @@ def crea_app(cartella=None):
     def alla_tabella(ancora_a=None):
         """Torna alla tabella con i filtri che c'erano."""
         filtri = parse_qs(request.form.get("filtri", "")[:300].lstrip("?"))
-        return redirect(url_for("regole_inizio", _anchor=ancora_a, **{k: filtri[k][0] for k in ("da", "a", "azione", "cerca") if k in filtri}))
+        return redirect(url_for("regole_inizio", _anchor=ancora_a, **{k: filtri[k][0] for k in ("da", "a", "azione", "ip", "cerca") if k in filtri}))
 
     def sposta_numero(dove, prendi, elenco, comando):
         """Sposta la regola al posto di un'altra: il numero nuovo se ci è riuscito."""
@@ -700,21 +717,49 @@ def crea_app(cartella=None):
     @app.post("/nat/pubblica")
     @serve_firewall
     def nat_pubblica():
-        f = campi("interfaccia", "proto", "porta", "verso", "porta_interna", "da", "nome", "log", "apri", "n")
+        f = campi("interfaccia", "proto", "porta", "verso", "verso6", "porta_interna", "da", "nome", "log", "apri", "n")
         if not con_paesi(f, "da"):
             return riapri_nat(f)
+        # Il NAT è solo per IPv4. In IPv6 la macchina ha già il suo indirizzo pubblico: basta la regola del filtro
+        scritto, paesi, regola6 = f, f["da"].startswith("geo:"), None
+        try:
+            chi = regole.per_famiglia(f["da"])
+            if f["verso6"]:
+                if "/" in f["verso6"] or set(regole.per_famiglia(f["verso6"])) != {"6"}:
+                    raise regole.ErroreModulo(N("Controlla l'indirizzo «{x}»."), x=f["verso6"])
+                if f["apri"] not in ("wan2lan", "wan2dmz"):
+                    raise regole.ErroreModulo(N("In IPv6 la macchina si apre con una regola: scegli se è nella DMZ o nella LAN."))
+                if chi and "6" not in chi:
+                    raise regole.ErroreModulo(N("Chi può entrare è scritto solo in IPv4: aggiungi anche il suo indirizzo IPv6, o togli quello della macchina."))
+                regola6 = regole.da_scrivere({**dict.fromkeys(("sorgente", "log", "ips", "linea", "solo", "famiglia"), ""), "proto": f["proto"] if f["proto"] == "udp" else "tcp",
+                                              "porta": f["porta_interna"] or f["porta"], "da": chi.get("6", f["da"]), "a": f["verso6"], "nome": f["nome"], "azione": "accept"}, f["apri"])[0][1]
+            elif not f["verso"]:
+                raise regole.ErroreModulo(N("Scrivi l'indirizzo della macchina interna."))
+            if f["verso"] and chi and "4" not in chi:
+                raise regole.ErroreModulo(N("Chi può entrare è scritto solo in IPv6, ma il NAT è IPv4: aggiungi anche il suo indirizzo IPv4, o togli quello della macchina."))
+        except regole.ErroreModulo as e:
+            flash(e.args[0], "male", **e.valori)
+            return riapri_nat(f)
+
+        def apri6():
+            return cambia("Regola aggiunta", f"{f['apri']}: {' '.join(regola6)}", "add", f["apri"], *regola6, fatto=T("Aperta in IPv6 in {zona}.", zona=f["apri"]))
+        if not f["verso"]:
+            return redirect(url_for("regole_inizio", da="wan", a=f["apri"][4:])) if apri6() else riapri_nat(f)
+        f = {**f, "da": f["da"] if paesi else chi.get("4", "")}
         comando = con_parole(["dnat", f["interfaccia"], f["proto"], f["porta"], f["verso"]], f,
                              ("toport", "porta_interna"), ("from", "da"), ("comment", "nome"))
         if f["log"]:
             comando.append("log")
         if f["da"].startswith("geo:") and not f["n"]:
             comando.append("first")                    # vale la prima che corrisponde: dopo una per tutti non servirebbe
-        fatto, dopo = scrivi_nat("Porta pubblicata", f, comando)
+        fatto, dopo = scrivi_nat("Porta pubblicata", scritto, comando)
         if fatto and f["apri"] in ("wan2lan", "wan2dmz"):
             # Il filtro vede il pacchetto già tradotto: indirizzo e porta interni
             regola = con_parole(["add", f["apri"], f["proto"], f["porta_interna"] or f["porta"], "to", f["verso"]], f,
                                 ("from", "da"), ("comment", "nome"))
             cambia("Regola aggiunta", f"{f['apri']}: {' '.join(regola[2:])}", *regola, fatto=T("Aperta anche in {zona}.", zona=f["apri"]))
+            if regola6:
+                apri6()
         return dopo
 
     @app.post("/nat/uscita")
@@ -1327,13 +1372,39 @@ def crea_app(cartella=None):
             parole = strumenti.comando(quale, request.form)
         except ValueError as e:
             return jsonify(ok=False, errore=T("Controlla il campo «{campo}».", campo=T(str(e))))
+        famiglia, trovato = strumenti.famiglia(quale, request.form), ""
         try:
+            if famiglia and (scritta := strumenti.versione(parole[1])):
+                if scritta != famiglia:
+                    return jsonify(ok=False, errore=T("{indirizzo} è un indirizzo IPv{versione}: cambia la versione IP o scegli Automatica.", indirizzo=parole[1], versione=scritta))
+            elif famiglia:
+                # Gli strumenti del firewall non hanno un'opzione per la versione: si cerca l'indirizzo giusto e si prova quello
+                trovato, perche = cerca_indirizzo(fw, parole[1], famiglia)
+                if not trovato:
+                    return jsonify(ok=False, errore=T(perche, nome=parole[1], versione=famiglia))
+                parole[1] = trovato
             prova = collega(fw).esegui("tool", "start", *parole)["id"]
         except ErroreFirewall as e:
             db.registra(g.utente["nome"], fw["nome"], "Strumento avviato", f"{' '.join(parole)} — {e}", False)
             return jsonify(ok=False, errore=T(str(e)))
-        db.registra(g.utente["nome"], fw["nome"], "Strumento avviato", " ".join(parole))
-        return jsonify(ok=True, id=prova)
+        db.registra(g.utente["nome"], fw["nome"], "Strumento avviato", " ".join(parole) + (f" ({request.form['host'].strip()})" if trovato else ""))
+        return jsonify(ok=True, id=prova, **({"indirizzo": trovato} if trovato else {}))
+
+    def cerca_indirizzo(fw, nome, famiglia):
+        """L'indirizzo IPv4 o IPv6 di un nome, chiesto al DNS dal firewall: (indirizzo, "") oppure ("", perché no)."""
+        collegato, r = collega(fw), None
+        prova = collegato.esegui("tool", "start", "dns", nome, "AAAA" if famiglia == "6" else "A")["id"]
+        fine = time.monotonic() + 15
+        while time.monotonic() < fine:
+            r = collegato.esegui("tool", "read", prova, 0)
+            if not r["running"]:
+                break
+            time.sleep(0.3)
+        else:
+            collegato.esegui("tool", "stop", prova)
+        if r is None or r["running"] or r["exit"]:
+            return "", N("Il DNS non ha risposto per {nome}.")
+        return strumenti.indirizzo_dns(r["text"], famiglia), N("{nome} non ha un indirizzo IPv{versione}.")
 
     @app.get("/strumenti/<int:numero>/prova/<prova>")
     def strumento_leggi(numero, prova):

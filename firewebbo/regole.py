@@ -10,7 +10,12 @@ from .lingua import N, T
 ZONE = ("lan", "wan", "dmz", "vpns", "fw")
 NOMI = {"lan": "LAN", "wan": "WAN", "dmz": "DMZ", "vpns": "VPN", "fw": "Firewall"}
 AZIONI = {"accept": N("Accetta"), "drop": N("Scarta"), "reject": N("Rifiuta")}
-OVUNQUE = {"0.0.0.0/0", "::/0"}
+OVUNQUE = {"0.0.0.0/0": "4", "::/0": "6"}
+# Protocolli del modulo -> come li chiama leggi(). Ping e tutti non hanno porte
+PROTOCOLLI = {"tcp": "TCP", "udp": "UDP", "tcpudp": "TCP+UDP", "ping": "PING", "tutti": ""}
+# Quello che resta di una regola tolti indirizzi, porte TCP o UDP, log e azione, se è tra le forme del modulo
+_SERVIZIO = re.compile(r"(?:meta nfproto ipv([46]))? ?(?:(icmp type (?:echo-request|8))|(icmpv6 type (?:echo-request|128))|"
+                       r"meta l4proto (?:(tcp|udp)|\{ ?(?:tcp, ?udp|udp, ?tcp) ?\})((?: th [sd]port (?:\{[^}]*\}|\S+)){0,2}))?")
 # Paesi: "geo saddr != IT,FR" nei file; caricata diventa "ip saddr != @geo4_FR_IT" e la stessa cosa per ip6
 GEO_FILE = re.compile(r"\bgeo (saddr|daddr) (!= ?)?([A-Za-z]{2}(?:,[A-Za-z]{2})*)(?=\s|$)")
 GEO_CARICATA = re.compile(r"\bip6? (saddr|daddr) (!= )?@geo[46]_([A-Z]{2}(?:_[A-Z]{2})*)(?=\s|$)")
@@ -32,7 +37,7 @@ def leggi(regola):
     testo = uguaglia_paesi(regola["text"])
     r = {"n": regola["n"], "testo": regola["text"], "tipo": regola["type"], "catena": regola.get("chain", ""), "da": "", "a": "", "proto": "", "porta": "",
          "sorgente": "", "azione": "", "nome": "", "log": False, "altro": "", "scritto_da": "", "scritto_a": "", "prefisso": "",
-         "ips": "", "linea": "", "solo": False}
+         "ips": "", "linea": "", "solo": False, "famiglia": ""}   # famiglia: "4", "6", o "" se vale per tutti e due
     if regola["type"] != "rule":
         r["altro"] = testo
         return r
@@ -60,9 +65,9 @@ def leggi(regola):
     if m := prendi(r"(?:^|(?<=\s))sdwan ([a-zA-Z][a-zA-Z0-9_-]{0,14})( only)?(?=\s)"):
         r["linea"], r["solo"] = m[1], bool(m[2])
     for campo, chiave in (("saddr", "da"), ("daddr", "a")):
-        if m := prendi(rf"\bip6? {campo} ((?:!= ?)?(?:\{{[^}}]*\}}|\S+))"):
-            r[chiave] = "" if m[1] in OVUNQUE else m[1]
-            r["scritto_" + chiave] = m[1]
+        if m := prendi(rf"\bip(6?) {campo} ((?:!= ?)?(?:\{{[^}}]*\}}|\S+))"):
+            r[chiave] = "" if m[2] in OVUNQUE else m[2]
+            r["scritto_" + chiave], r["famiglia"] = m[2], m[1] or "4"
         elif m := prendi(rf"\bgeo {campo} (!= )?(\S+)"):
             r[chiave] = r["scritto_" + chiave] = f"geo:{'!' if m[1] else ''}{m[2]}"
     for campo, chiave in (("sport", "sorgente"), ("dport", "porta")):
@@ -72,6 +77,18 @@ def leggi(regola):
     if m := prendi(r"\b(accept|drop|reject)\s*$"):
         r["azione"] = m[1]
     r["altro"] = " ".join(re.sub(r"\bcounter\b", " ", testo).split())
+    if r["azione"] and (m := _SERVIZIO.fullmatch(r["altro"])) and not (r["proto"] and (m[2] or m[3] or "l4proto" in r["altro"])):
+        porte = re.findall(r"th ([sd])port (\{[^}]*\}|\S+)", m[5] or "")
+        if len({lato for lato, _ in porte}) == len(porte):
+            r["altro"] = ""
+            r["famiglia"] = r["famiglia"] or m[1] or ("4" if m[2] else "6" if m[3] else "")
+            r["proto"] = r["proto"] or ("PING" if m[2] or m[3] else (m[4] or "tcp+udp").upper() if m[5] is not None else "")
+            for lato, x in porte:
+                r["sorgente" if lato == "s" else "porta"] = "" if x == "1-65535" else x
+    elif re.search(r"(^|\s)(ip6|icmpv6)\s", r["altro"]):
+        r["famiglia"] = "6"
+    elif re.search(r"(^|\s)(ip|icmp)\s", r["altro"]):
+        r["famiglia"] = "4"
     return r
 
 
@@ -99,12 +116,107 @@ def _campi_buoni(indirizzi, porte, nome):
 
 def modulo(r):
     """I campi per modificare la regola, o None se il modulo ne perderebbe un pezzo: allora si modifica il testo."""
-    if r["tipo"] != "rule" or r["altro"] or not r["proto"] or not r["azione"] \
+    if r["tipo"] != "rule" or r["altro"] or not r["azione"] \
             or not _campi_buoni((r["scritto_da"], r["scritto_a"]), (r["porta"], r["sorgente"]), r["nome"]):
         return None
-    # Gli indirizzi come sono scritti: 0.0.0.0/0 vale solo per IPv4, un campo vuoto anche per IPv6
-    return {"nome": r["nome"], "azione": r["azione"], "proto": r["proto"].lower(), "porta": r["porta"] or "any",
-            "da": r["scritto_da"], "a": r["scritto_a"], "sorgente": r["sorgente"], "log": r["log"], "ips": r["ips"], "linea": r["linea"], "solo": r["solo"]}
+    # 0.0.0.0/0 e ::/0 sono la versione di IP, un campo vuoto vale per tutte e due. Con un indirizzo vero la versione è la sua
+    da, a = ("" if x in OVUNQUE else x for x in (r["scritto_da"], r["scritto_a"]))
+    return {"nome": r["nome"], "azione": r["azione"], "proto": next(k for k, v in PROTOCOLLI.items() if v == r["proto"]), "porta": r["porta"] or "any",
+            "famiglia": "" if any(x and not x.startswith("geo:") for x in (da, a)) else r["famiglia"], "da": da, "a": a, "sorgente": r["sorgente"], "log": r["log"], "ips": r["ips"], "linea": r["linea"], "solo": r["solo"]}
+
+
+class ErroreModulo(ValueError):
+    """Un campo che non va: il messaggio e i valori da metterci dentro."""
+    def __init__(self, testo, **valori):
+        super().__init__(testo)
+        self.valori = valori
+
+
+def per_famiglia(testo):
+    """"10.0.0.5, 2001:db8::5" -> {"4": "10.0.0.5", "6": "2001:db8::5"}. Vuoto o paesi: {}"""
+    trovati = {}
+    if testo.startswith("geo:"):
+        return trovati
+    for x in re.split(r"[\s,;]+", testo.strip(" ,;")) if testo.strip(" ,;") else []:
+        try:
+            v = str(ipaddress.ip_interface(x).version) if INDIRIZZO.fullmatch(x) else ""
+        except ValueError:
+            v = ""
+        if not v:
+            raise ErroreModulo(N("Controlla l'indirizzo «{x}»."), x=x)
+        if v in trovati:
+            raise ErroreModulo(N("In un campo va al massimo un indirizzo IPv4 e uno IPv6. Per altri indirizzi usa una rete o fai un'altra regola."))
+        trovati[v] = x
+    return trovati
+
+
+def _porta_scritta(x):
+    """La porta come la vuole nft, o "" se sono tutte."""
+    if x in ("", "any"):
+        return ""
+    limiti = [int(p) for p in re.split("[-:]", x)] if re.fullmatch(r"[0-9]{1,5}([-:][0-9]{1,5})?", x) else [0]
+    if limiti != sorted(limiti) or not 0 < limiti[0] <= limiti[-1] < 65536:
+        raise ErroreModulo(N("Controlla la porta «{x}»."), x=x)
+    return "-".join(map(str, limiti))
+
+
+def da_scrivere(f, zona):
+    """Dal modulo alle regole: [(campi, parole per firewallo-ctl)]. Di solito una. Due, IPv4 e poi IPv6, se ci sono indirizzi
+    di tutti e due i tipi o se è un ping per tutti e due: per nft sono due regole."""
+    da, a, scelta, proto = per_famiglia(f["da"]), per_famiglia(f["a"]), f["famiglia"] if f["famiglia"] in ("4", "6") else "", f["proto"]
+    trovate = set(da) | set(a)
+    if da and a and set(da) != set(a):
+        raise ErroreModulo(N("Origine e destinazione devono avere gli stessi tipi di indirizzo: IPv4 da tutte e due le parti, IPv6 da tutte e due, o uno per tipo da ogni parte."))
+    if scelta and trovate - {scelta}:
+        raise ErroreModulo(N("Gli indirizzi scritti non sono della versione IP scelta."))
+    if proto in ("ping", "tutti") and (f["porta"] not in ("", "any") or f["sorgente"]):
+        raise ErroreModulo(N("Le porte ci sono solo con TCP e UDP: toglile o cambia protocollo."))
+    paesi_scelti = f["da"].startswith("geo:") or f["a"].startswith("geo:")
+    fuori = []
+    for v in sorted(trovate) or ([scelta] if scelta else ["4", "6"] if proto == "ping" else [""]):
+        c = {**f, "famiglia": "" if trovate else v, "da": da[v] if da else f["da"], "a": a[v] if a else f["a"]}
+        if v == "6":
+            c["linea"] = c["solo"] = ""                # SD-WAN è solo IPv4
+        scritti = dict(c)
+        if v and not trovate and (proto != "ping" or paesi_scelti):
+            # Senza un indirizzo la versione si dice con "tutto IPv4" o "tutto IPv6" dalla parte libera
+            libero = next((k for k in ("da", "a") if not c[k]), None)
+            if not libero:
+                raise ErroreModulo(N("Con i paesi da tutte e due le parti la regola vale per IPv4 e IPv6 insieme, e non per il ping."))
+            scritti[libero] = next(x for x, fam in OVUNQUE.items() if fam == v)
+        fuori.append((c, _parole(scritti, zona, v)))
+    return fuori
+
+
+def _parole(f, zona, famiglia):
+    azione = f["azione"] if f["azione"] in AZIONI else "accept"
+    scelte = (["ips", f["ips"]] if f["ips"] else []) + (["sdwan", f["linea"]] + (["only"] if f["solo"] else []) if f["linea"] and sceglie_linea(zona) else [])
+    scelte = scelte if azione == "accept" else []
+    if f["proto"] in ("tcp", "udp"):
+        parole = [f["proto"], f["porta"] or "any"]
+        for parola, campo in (("from", "da"), ("to", "a"), ("sport", "sorgente"), ("comment", "nome")):
+            parole += [parola, f[campo]] if f[campo] else []
+        return parole + (["log"] if f["log"] else []) + scelte + [azione]
+    # Gli altri protocolli firewallo-ctl li prende solo come testo nft
+    if not NOME.fullmatch(f["nome"]):
+        raise ErroreModulo(N("Nel nome vanno bene lettere senza accenti, numeri, spazi e _ . , : / -"))
+    testo = []
+    for campo, lato in (("da", "saddr"), ("a", "daddr")):
+        if f[campo].startswith("geo:"):
+            tranne, codici = paesi(f[campo])
+            testo.append(f"geo {lato} {'!= ' if tranne else ''}{','.join(codici)}")
+        elif f[campo]:
+            testo.append(f"{'ip6' if famiglia == '6' else 'ip'} {lato} {f[campo]}")
+    if f["proto"] == "ping":
+        testo.append(f"{'icmpv6' if famiglia == '6' else 'icmp'} type echo-request")
+    elif f["proto"] == "tcpudp":
+        testo.append("meta l4proto { tcp, udp }")
+        # Prima la porta di destinazione: al contrario nft unisce le due porte in un numero solo, e la regola non si riconosce più
+        testo += [f"th {lato} {p}" for lato, campo in (("dport", "porta"), ("sport", "sorgente")) if (p := _porta_scritta(f[campo]))]
+    testo += scelte
+    if f["log"]:
+        testo.append(f'log prefix "{zona} : {f["nome"] + " " if f["nome"] else ""}"')
+    return ["rule", " ".join(testo + ["counter", azione] + ([f'comment "{f["nome"]}"'] if f["nome"] else []))]
 
 
 def modulo_nat(r):
@@ -540,7 +652,7 @@ def firma(r):
     """Quello che la regola fa, uguale per la riga del file e per come la mostra nft."""
     altro = re.sub(r"\{([^}]*)\}", lambda m: "{" + ",".join(sorted(_voci(m[1]))) + "}", r["altro"].replace('"', ""))
     altro = re.sub(r"\breject with icmpx?(?: type)? port-unreachable", "reject", altro)
-    return (*(tuple(sorted(map(_rete, _voci(r[k])))) for k in ("da", "a")), r["proto"],
+    return (*(tuple(sorted(map(_rete, _voci(r[k])))) for k in ("da", "a")), r["famiglia"], r["proto"],
             *(tuple(sorted(_porta(v, r["proto"]) for v in _voci(r[k]))) for k in ("sorgente", "porta")),
             r["azione"], r["nome"], r["prefisso"].strip(), " ".join(altro.split()))
 
@@ -633,11 +745,14 @@ def corrisponde(r, v):
 
     def porta(p, elenco):
         try:
-            limiti = [tuple(map(int, (_porta(x, r["proto"]).split("-") * 2)[:2])) for x in elenco]
+            limiti = [tuple(map(int, (_porta(x, v["PROTO"]).split("-") * 2)[:2])) for x in elenco]
             return any(a <= int(p) <= b for a, b in limiti)
         except ValueError:
             return True
-    return (not r["proto"] or v["PROTO"] == r["proto"]) and all(not r[k] or dentro(v[c], _voci(r[k])) for k, c in (("da", "SRC"), ("a", "DST"))) \
+    protocolli = {"PING": ("ICMP", "ICMPv6")}.get(r["proto"], r["proto"].split("+"))
+    if r["famiglia"] and v["SRC"] and (":" in v["SRC"]) != (r["famiglia"] == "6"):
+        return False
+    return (not r["proto"] or v["PROTO"] in protocolli) and all(not r[k] or dentro(v[c], _voci(r[k])) for k, c in (("da", "SRC"), ("a", "DST"))) \
         and all(not r[k] or porta(v[c], _voci(r[k])) for k, c in (("sorgente", "SPT"), ("porta", "DPT")))
 
 

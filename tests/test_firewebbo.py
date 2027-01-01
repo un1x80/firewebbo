@@ -119,6 +119,48 @@ table ip nat {
                           ("ip6 daddr fd00::/8 accept", False), ("counter accept", True)):
             self.assertEqual(regole.corrisponde(self.leggi(testo), v), si, testo)
 
+    def test_versione_ip_e_protocolli(self):
+        for testo, atteso in (
+                ("ip saddr 0.0.0.0/0 tcp dport 1 counter accept", ("TCP", "1", "", "4", "tcp", "4")),
+                ("ip6 daddr 2001:db8::5 tcp dport 1 counter accept", ("TCP", "1", "", "6", "tcp", "")),
+                ("meta nfproto ipv6 udp dport 53 counter drop", ("UDP", "53", "", "6", "udp", "6")),
+                ("meta l4proto { tcp, udp } th dport 443 th sport 5 counter accept", ("TCP+UDP", "443", "5", "", "tcpudp", "")),
+                ("icmp type echo-request counter accept", ("PING", "", "", "4", "ping", "4")), ("icmpv6 type 128 counter drop", ("PING", "", "", "6", "ping", "6")),
+                ("counter drop", ("", "", "", "", "tutti", "")), ("geo saddr IT ip daddr 0.0.0.0/0 counter accept", ("", "", "", "4", "tutti", "4"))):
+            r = self.leggi(testo)
+            m = regole.modulo(r)
+            self.assertEqual((r["proto"], r["porta"], r["sorgente"], r["famiglia"], m["proto"], m["famiglia"]), atteso, testo)
+        for testo in ("meta l4proto icmp counter accept", "icmp type echo-reply counter accept", "tcp dport 5 meta l4proto udp accept", "ct state new meta l4proto { tcp, udp } jump dpi",
+                      "meta l4proto { tcp, udp } th dport 1 th dport 2 accept", "meta l4proto { tcp, sctp } accept"):
+            r = self.leggi(testo)
+            self.assertTrue(r["altro"], testo)
+            self.assertIsNone(regole.modulo(r), testo)
+        # IPv4 e IPv6 uguali nel resto sono regole diverse, anche nei contatori e nei log
+        self.assertNotEqual(*(regole.firma(self.leggi(f"{x} tcp dport 1 counter accept")) for x in ("ip saddr 0.0.0.0/0", "ip6 saddr ::/0")))
+        v = {"SRC": "2001:db8::1", "DST": "2001:db8::2", "PROTO": "ICMPv6", "SPT": "", "DPT": ""}
+        self.assertTrue(regole.corrisponde(self.leggi("icmpv6 type echo-request accept"), v))
+        self.assertFalse(regole.corrisponde(self.leggi("icmp type echo-request accept"), v))
+        self.assertTrue(regole.corrisponde(self.leggi("meta l4proto { tcp, udp } th dport 53 accept"), {**v, "PROTO": "UDP", "DPT": "53"}))
+        self.assertFalse(regole.corrisponde(self.leggi("meta l4proto { tcp, udp } th dport 53 accept"), {**v, "PROTO": "UDP", "DPT": "54"}))
+
+    def test_dal_modulo_alle_regole(self):
+        base = dict.fromkeys(("porta", "da", "a", "sorgente", "log", "ips", "linea", "solo", "famiglia", "nome"), "") | {"proto": "tcp", "azione": "accept"}
+
+        def parole(**f):
+            return [" ".join(p) for _, p in regole.da_scrivere({**base, **f}, "lan2wan")]
+        self.assertEqual(parole(porta="80"), ["tcp 80 accept"])
+        self.assertEqual(parole(porta="80", famiglia="6"), ["tcp 80 from ::/0 accept"])
+        self.assertEqual(parole(porta="80", famiglia="4", da="geo:IT"), ["tcp 80 from geo:IT to 0.0.0.0/0 accept"])
+        self.assertEqual(parole(porta="80", da="2001:db8::5, 10.0.0.5", linea="wan1"), ["tcp 80 from 10.0.0.5 sdwan wan1 accept", "tcp 80 from 2001:db8::5 accept"])
+        self.assertEqual(parole(porta="80", da="10.0.0.5 2001:db8::5", a="2001:db8:1::/64 10.1.0.0/24"),
+                         ["tcp 80 from 10.0.0.5 to 10.1.0.0/24 accept", "tcp 80 from 2001:db8::5 to 2001:db8:1::/64 accept"])
+        self.assertEqual(parole(proto="ping", azione="drop"), ["rule icmp type echo-request counter drop", "rule icmpv6 type echo-request counter drop"])
+        for f in ({"da": "10.0.0.1", "a": "::1"}, {"da": "10.0.0.1 ::1", "a": "10.0.0.2"}, {"da": "10.0.0.1 10.0.0.2"}, {"da": "10.0.0.1", "famiglia": "6"}, {"da": "fe80::1%x"}, {"da": "$(x)"},
+                  {"proto": "tutti", "porta": "80"}, {"proto": "ping", "sorgente": "80"}, {"proto": "tcpudp", "porta": "0"}, {"proto": "tcpudp", "porta": "9-1"}, {"proto": "tcpudp", "porta": "80 accept"},
+                  {"proto": "tutti", "nome": 'a"b'}, {"da": "geo:IT", "a": "geo:FR", "famiglia": "4"}):
+            with self.assertRaises(regole.ErroreModulo, msg=f):
+                parole(**f)
+
     def test_log_della_protezione_dos(self):
         v = regole.voce_log("2026-12-24T10:00:00 fw kernel: DOS_SYN_SRC : IN=b OUT= SRC=203.0.113.9 DST=8.8.8.8 PROTO=TCP SPT=1 DPT=443")
         self.assertEqual((v["motivo"], v["scartato"]), ("DOS_SYN_SRC", True))
@@ -843,6 +885,37 @@ class Pagine(unittest.TestCase):
             with self.assertRaises(ValueError, msg=(quale, campi)):
                 strumenti.comando(quale, campi)
 
+    def test_strumenti_versione_ip(self):
+        self.assertEqual(strumenti.comando("ping", {"host": "::1", "famiglia": "6"}), ["ping", "::1"])
+        with self.assertRaises(ValueError):
+            strumenti.comando("ping", {"host": "a", "famiglia": "5"})
+        risposta = ";; ANSWER SECTION:\nwww.esempio.it.\t60\tIN\tCNAME\tesempio.it.\nesempio.it.\t60\tIN\tAAAA\t2001:db8::7\n;esempio.it. 1 IN AAAA ::1\n"
+        self.assertEqual((strumenti.indirizzo_dns(risposta, "6"), strumenti.indirizzo_dns(risposta, "4")), ("2001:db8::7", ""))
+        chiesti, esito = [], {"running": False, "exit": 0, "text": risposta}
+
+        def finto(fw, *c, attesa=45):
+            chiesti.append(" ".join(map(str, c)))
+            return {"id": "ab12"} if c[1] == "start" else esito
+        with self.app.app_context():
+            n = db.riga("SELECT id FROM firewall WHERE nome='Prova'")["id"]
+
+        def avvia(quale="ping", **f):
+            chiesti.clear()
+            return self.posta(self.c, f"/strumenti/{n}/{quale}/avvia", **f).json
+        with mock.patch.object(Firewall, "esegui", finto):
+            self.assertEqual(avvia(host="www.esempio.it", famiglia="6", count="3"), {"ok": True, "id": "ab12", "indirizzo": "2001:db8::7"})
+            self.assertEqual(chiesti, ["tool start dns www.esempio.it AAAA", "tool read ab12 0", "tool start ping 2001:db8::7 count 3"])
+            self.assertIn("(www.esempio.it)", self.pagina("/registro"))
+            self.assertEqual(avvia("port", host="2001:db8::9", port="443", famiglia="6")["ok"], True)
+            self.assertEqual(chiesti, ["tool start port 2001:db8::9 443"])
+            avvia(host="www.esempio.it")
+            self.assertEqual(chiesti, ["tool start ping www.esempio.it"])                       # automatica: decide il firewall
+            self.assertIn("è un indirizzo IPv4", avvia(host="1.1.1.1", famiglia="6")["errore"])
+            self.assertEqual(chiesti, [])
+            self.assertEqual(avvia(host="www.esempio.it", famiglia="4")["errore"], "www.esempio.it non ha un indirizzo IPv4.")
+            esito["exit"] = 9
+            self.assertIn("non ha risposto", avvia(host="www.esempio.it", famiglia="6")["errore"])
+
     def test_strumenti(self):
         chiesti = []
 
@@ -1089,6 +1162,87 @@ class Pagine(unittest.TestCase):
         self.assertNotIn("dport 8443", self.attive())
         self.assertIn("Regola tolta", self.pagina("/registro"))
 
+    def test_regole_ipv4_e_ipv6(self):
+        def righe():
+            return [x for x in self.file("fw2vpns").replace('\\"', '"').splitlines() if "add rule inet filter fw2vpns" in x]
+        prima = len(righe())
+        base = {"zona_da": "fw", "zona_a": "vpns", "azione": "accept"}
+        p = self.manda("/regole/aggiungi", **base, proto="tcpudp", porta="53", da="10.8.0.1 2001:db8:8::1", nome="dns doppio", log="1").get_data(as_text=True)
+        self.assertIn("Regola IPv6 scritta", p)
+        self.manda("/regole/aggiungi", **base, proto="tcpudp", porta="8000:8010", sorgente="53", nome="due porte")
+        self.manda("/regole/aggiungi", **base, proto="ping", nome="ping doppio")
+        self.manda("/regole/aggiungi", **base, proto="tutti", famiglia="6", nome="tutto il sei")
+        self.manda("/regole/aggiungi", **base, proto="tcp", porta="22", famiglia="4", nome="solo quattro")
+        nuove = [x.split("fw2vpns ", 1)[1] for x in righe()[prima:]]
+        self.assertEqual([x.split(" comment")[0] for x in nuove], [
+            'ip saddr 10.8.0.1 meta l4proto { tcp, udp } th dport 53 log prefix "fw2vpns : dns doppio " counter accept',
+            'ip6 saddr 2001:db8:8::1 meta l4proto { tcp, udp } th dport 53 log prefix "fw2vpns : dns doppio " counter accept',
+            "meta l4proto { tcp, udp } th dport 8000-8010 th sport 53 counter accept", "icmp type echo-request counter accept", "icmpv6 type echo-request counter accept",
+            "ip6 saddr ::/0 counter accept", "ip saddr 0.0.0.0/0 tcp dport 22 counter accept"])
+        # Caricate si riconoscono tutte, e nell'elenco si vede per cosa valgono
+        self.applica()
+        p = self.pagina("/regole")
+        viste = re.findall(r'(?s)<tr [^>]*id="r-fw2vpns-\d+".*?</tr>', p)[-7:]
+        self.assertEqual([re.search(r'data-ip="(\d+)"', x)[1] for x in viste], ["4", "6", "46", "4", "6", "6", "4"])
+        self.assertEqual([re.search(r'class="ipv"[^>]*>([^<]*)', x)[1] for x in viste], ["v4", "v6", "v4+v6", "v4", "v6", "v6", "v4"])
+        self.assertFalse([x for x in viste if "Non attiva" in x])
+        self.assertIn("Qualsiasi IPv4", viste[-1])
+        # Da una regola sola a due: quella nuova va subito sotto
+        n = prima + 7
+        m = self.pagina(f"/regole/fw2vpns/{n}")
+        self.assertRegex(m, r'<option value="4" selected>Solo IPv4')
+        testo = html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1])
+        self.manda("/regole/fw2vpns/aggiungi", n=n - 1, prima="altra", proto="ping", azione="drop")
+        self.assertEqual(len(righe()), n)                                                     # non era più quella: niente
+        m = self.pagina(f"/regole/fw2vpns/{n - 6}")
+        testo = html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1])
+        self.manda("/regole/fw2vpns/aggiungi", n=n - 6, prima=testo, proto="tcp", porta="53", a="10.8.0.9 2001:db8:8::9", nome="spezzata", azione="accept")
+        dopo = [x.split("fw2vpns ", 1)[1] for x in righe()[prima:]]
+        self.assertEqual(len(dopo), 8)
+        self.assertIn("ip daddr 10.8.0.9", dopo[0])
+        self.assertIn("ip6 daddr 2001:db8:8::9", dopo[1])
+        self.assertIn("2001:db8:8::1", dopo[2])
+        # La seconda rifiutata: resta scritto solo quello che manca
+        vero = Firewall.esegui
+        def rotto(fw, *c, **k):
+            if c[0] == "add" and "::5" in " ".join(map(str, c)):
+                raise ErroreFirewall("no")
+            return vero(fw, *c, **k)
+        with mock.patch.object(Firewall, "esegui", rotto):
+            p = self.manda("/regole/aggiungi", **base, proto="tcp", porta="1", da="10.8.0.5 2001:db8::5", nome="meta").get_data(as_text=True)
+        self.assertIn("quella IPv6 no", p)
+        self.assertIn('name="da" value="2001:db8::5"', p)
+        p = self.manda("/regole/aggiungi", **base, proto="tcp", porta="1", da="10.8.0.5", a="2001:db8::5", nome="mista").get_data(as_text=True)
+        self.assertIn("stessi tipi di indirizzo", p)
+        self.assertIn('value="mista"', p)
+        self.assertEqual(self.posta(self.c, "/regole/aggiungi", **base, proto="boh").status_code, 400)
+
+    def test_pubblicare_in_ipv6(self):
+        base = {"interfaccia": "ens19", "proto": "tcp", "porta": "8443", "porta_interna": "443", "nome": "doppio", "apri": "wan2dmz"}
+        p = self.manda("/nat/pubblica", **base, verso="10.40.40.30", verso6="2001:db8:40::30").get_data(as_text=True)
+        self.assertIn("Aperta in IPv6 in wan2dmz", p)
+        f = self.file("wan2dmz")
+        self.assertRegex(f, r"ip daddr 10.40.40.30 tcp dport 443 .*doppio")
+        self.assertRegex(f, r"ip6 daddr 2001:db8:40::30 tcp dport 443 .*doppio")
+        nat = (self.d / "etc/firewallo/nat/firewallo.nat").read_text()
+        self.assertNotIn("2001:db8", nat)
+        self.manda("/nat/pubblica", **{**base, "nome": "solo sei"}, verso6="2001:db8:40::31", da="2001:db8:9::/64")
+        self.assertRegex(self.file("wan2dmz"), r"ip6 saddr 2001:db8:9::/64 ip6 daddr 2001:db8:40::31 tcp dport 443 .*solo sei")
+        self.assertEqual((self.d / "etc/firewallo/nat/firewallo.nat").read_text(), nat)
+        for f, errore in (({}, "Scrivi l&#39;indirizzo della macchina"), ({"verso6": "10.0.0.1"}, "Controlla l&#39;indirizzo"), ({"verso6": "::1", "apri": "no"}, "si apre con una regola"),
+                          ({"verso6": "::1", "verso": "10.40.40.1", "da": "203.0.113.5"}, "solo in IPv4"), ({"verso": "10.40.40.1", "da": "2001:db8::1"}, "solo in IPv6")):
+            p = self.manda("/nat/pubblica", **{**base, "nome": "rifiutata", **f}).get_data(as_text=True)
+            self.assertIn(errore, p)
+            self.assertIn('value="rifiutata"', p)
+        self.assertNotIn("rifiutata", self.file("wan2dmz") + (self.d / "etc/firewallo/nat/firewallo.nat").read_text())
+
+    def test_avvisi_ipv6(self):
+        self.assertIn("si aprono su tutte le macchine", self.pagina("/regole/wan2dmz/porte"))
+        self.assertNotIn("si aprono su tutte le macchine", self.pagina("/regole/lan2wan/porte"))
+        p = self.pagina("/regole/nuova?da=lan&a=wan&proto=tutti&famiglia=6&azione=reject&nome=niente")
+        for t in ('<option value="tutti" selected>', '<option value="6" selected>', 'value="reject" checked', 'value="niente"'):
+            self.assertIn(t, p)
+
     def test_senza_conferma_e_firewall_che_non_risponde(self):
         self.manda("/regole/lan2dmz/aggiungi", proto="udp", porta="7777")
         self.manda("/applica")
@@ -1161,10 +1315,10 @@ class Pagine(unittest.TestCase):
             m = self.pagina(f"/regole/fw2dmz/{n}{extra}")
             return m, html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1])
         m, prima = apri(1)
-        for t in ('value="uno"', 'value="81"', 'value="0.0.0.0/0"'):
+        for t in ('value="uno"', 'value="81"', '<option value="4" selected>Solo IPv4'):
             self.assertIn(t, m)
         # Salvata senza toccare niente, resta la stessa regola: non si apre anche a IPv6
-        self.manda("/regole/fw2dmz/aggiungi", n=1, prima=prima, proto="tcp", porta="81", da="0.0.0.0/0", nome="uno", azione="accept")
+        self.manda("/regole/fw2dmz/aggiungi", n=1, prima=prima, proto="tcp", porta="81", famiglia="4", nome="uno", azione="accept")
         self.assertIn(r'ip saddr 0.0.0.0/0 tcp dport 81 counter accept comment \"uno\"', z.read_text().splitlines()[1])
         self.manda("/regole/fw2dmz/aggiungi", n=1, prima=prima, proto="udp", porta="91", da="10.0.0.9", nome="nuova", azione="drop", log="1")
         righe = z.read_text().splitlines()

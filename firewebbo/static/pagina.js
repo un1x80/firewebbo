@@ -63,7 +63,7 @@ if (filtri) {
     let viste = 0;
     for (const r of righe) {
       const si = (!f.da || r.dataset.da === f.da) && (!f.a || r.dataset.a === f.a)
-        && (!f.azione || r.dataset.azione === f.azione) && (!cerca || r.dataset.cerca.toLowerCase().includes(cerca));
+        && (!f.azione || r.dataset.azione === f.azione) && (!f.ip || r.dataset.ip.includes(f.ip)) && (!cerca || r.dataset.cerca.toLowerCase().includes(cerca));
       r.hidden = !si;
       viste += si;
     }
@@ -162,14 +162,29 @@ if (bottoneLog) {
   dice();
 }
 
+// Porte solo con TCP e UDP. La versione IP si sceglie solo senza indirizzi, altrimenti è la loro
+const versioneIp = document.querySelector(".senza-indirizzo");
+if (versioneIp) {
+  const campi = versioneIp.closest("form").elements;
+  const mostra = () => {
+    const porte = !["ping", "tutti"].includes(campi.proto.value);
+    document.querySelectorAll(".se-porte").forEach((s) => { s.hidden = !porte; s.querySelector("input").disabled = !porte; });
+    document.querySelector(".se-ping").hidden = campi.proto.value !== "ping";
+    versioneIp.hidden = campi.famiglia.disabled = ["da", "a"].some((k) => campi[k].value.trim() && !campi[`${k}_modo`]?.value);
+  };
+  versioneIp.closest("form").addEventListener("input", mostra);
+  addEventListener("pageshow", mostra);
+  mostra();
+}
+
 // IPS e linea internet nella regola: solo se accetta, e la linea solo da una rete interna verso internet
 const scelteRegola = document.querySelectorAll(".se-accetta");
 if (scelteRegola.length) {
-  const { azione, zona_da, zona_a } = scelteRegola[0].closest("form").elements;
+  const { azione, zona_da, zona_a, famiglia } = scelteRegola[0].closest("form").elements;
   const mostra = () => scelteRegola.forEach((s) => {
-    s.hidden = azione.value !== "accept" || (s.classList.contains("se-internet") && !(zona_a.value === "wan" && ["lan", "dmz", "vpns"].includes(zona_da.value)));
+    s.hidden = azione.value !== "accept" || (s.classList.contains("se-internet") && !(zona_a.value === "wan" && ["lan", "dmz", "vpns"].includes(zona_da.value) && famiglia.value !== "6"));
   });
-  for (const x of [...azione, zona_da, zona_a]) x.addEventListener("change", mostra);
+  for (const x of [...azione, zona_da, zona_a, famiglia]) x.addEventListener("change", mostra);
   mostra();
 }
 
