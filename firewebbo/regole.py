@@ -11,11 +11,10 @@ ZONE = ("lan", "wan", "dmz", "vpns", "fw")
 NOMI = {"lan": "LAN", "wan": "WAN", "dmz": "DMZ", "vpns": "VPN", "fw": "Firewall"}
 AZIONI = {"accept": N("Accetta"), "drop": N("Scarta"), "reject": N("Rifiuta")}
 OVUNQUE = {"0.0.0.0/0": "4", "::/0": "6"}
-# Protocolli del modulo -> come li chiama leggi(). Ping e tutti non hanno porte
-PROTOCOLLI = {"tcp": "TCP", "udp": "UDP", "tcpudp": "TCP+UDP", "ping": "PING", "tutti": ""}
+# Protocolli del modulo -> come li chiama leggi(). ICMP e tutti non hanno porte
+PROTOCOLLI = {"tcp": "TCP", "udp": "UDP", "tcpudp": "TCP+UDP", "icmp": "ICMP", "tutti": ""}
 # Quello che resta di una regola tolti indirizzi, porte TCP o UDP, log e azione, se è tra le forme del modulo
-_SERVIZIO = re.compile(r"(?:meta nfproto ipv([46]))? ?(?:(icmp type (?:echo-request|8))|(icmpv6 type (?:echo-request|128))|"
-                       r"meta l4proto (?:(tcp|udp)|\{ ?(?:tcp, ?udp|udp, ?tcp) ?\})((?: th [sd]port (?:\{[^}]*\}|\S+)){0,2})|(meta l4proto \. @th,0,8 \{ icmp \. 8, ipv6-icmp \. 128 \}))?")
+_SERVIZIO = re.compile(r"(?:meta nfproto ipv([46]))? ?(?:meta l4proto (?:(tcp|udp)|\{ ?(?:tcp, ?udp|udp, ?tcp) ?\})((?: th [sd]port (?:\{[^}]*\}|\S+)){0,2}))?")
 # ICMP: nft mostra i nomi al posto dei numeri, e nelle coppie protocollo . tipo i numeri in esadecimale e in ordine qualsiasi
 TIPI_ICMP = {"icmp": {"echo-reply": 0, "destination-unreachable": 3, "source-quench": 4, "redirect": 5, "echo-request": 8, "router-advertisement": 9,
                       "router-solicitation": 10, "time-exceeded": 11, "parameter-problem": 12, "timestamp-request": 13, "timestamp-reply": 14,
@@ -25,6 +24,11 @@ TIPI_ICMP = {"icmp": {"echo-reply": 0, "destination-unreachable": 3, "source-que
                         "nd-router-solicit": 133, "nd-router-advert": 134, "nd-neighbor-solicit": 135, "nd-neighbor-advert": 136, "nd-redirect": 137,
                         "router-renumbering": 138, "ind-neighbor-solicit": 141, "ind-neighbor-advert": 142, "mld2-listener-report": 143}}
 PROTOCOLLI_ICMP = {"1": "icmp", "58": "ipv6-icmp"}
+# Le forme che scrive "firewallo-ctl add <zona> icmp <tipo>" -> (tipo, versione IP), come le rende uguaglia_icmp
+FORME_ICMP = {"meta l4proto { icmp, ipv6-icmp }": ("any", ""), "meta l4proto icmp": ("any", "4"), "meta l4proto ipv6-icmp": ("any", "6"), "icmp type { 13, 14 }": ("timestamp", "4"),
+              "icmp type != { 0, 11-14, 3, 5, 8 }": ("other", "4"), "icmpv6 type != { 1-4, 128-137, 143 }": ("other", "6")}
+for _tipo, _v4, _v6 in (("ping", 8, 128), ("unreachable", 3, 1), ("time-exceeded", 11, 3), ("parameter-problem", 12, 4), ("redirect", 5, 137)):
+    FORME_ICMP.update({f"icmp type {_v4}": (_tipo, "4"), f"icmpv6 type {_v6}": (_tipo, "6"), f"meta l4proto . @th,0,8 {{ icmp . {_v4}, ipv6-icmp . {_v6} }}": (_tipo, "")})
 # Paesi: "geo saddr != IT,FR" nei file; caricata diventa "ip saddr != @geo4_FR_IT" e la stessa cosa per ip6
 GEO_FILE = re.compile(r"\bgeo (saddr|daddr) (!= ?)?([A-Za-z]{2}(?:,[A-Za-z]{2})*)(?=\s|$)")
 GEO_CARICATA = re.compile(r"\bip6? (saddr|daddr) (!= )?@geo[46]_([A-Z]{2}(?:_[A-Z]{2})*)(?=\s|$)")
@@ -47,8 +51,9 @@ def uguaglia_icmp(testo):
         return f"meta l4proto . @th,0,8 {{ {', '.join(f'{p} . {t}' for p, t in voci)} }}"
     testo = re.sub(r"\bmeta l4proto \. @th,0,8 \{([^}]*)\}", coppie, testo)
     testo = re.sub(r"\bmeta l4proto (?:!= )?(?:\{[^}]*\}|\d+)", lambda m: re.sub(r"\b(?:1|58)\b", lambda p: PROTOCOLLI_ICMP[p[0]], m[0]), testo)
-    return re.sub(r"\b(icmp|icmpv6) type ((?:!= )?(?:\{[^}]*\}|\S+))",
-                  lambda m: f"{m[1]} type " + re.sub(r"[a-z][a-z0-9-]+", lambda x: str(TIPI_ICMP[m[1]].get(x[0], x[0])), m[2]), testo)
+    testo = re.sub(r"\b(icmp|icmpv6) type ((?:!= )?(?:\{[^}]*\}|\S+))",
+                   lambda m: f"{m[1]} type " + re.sub(r"[a-z][a-z0-9-]+", lambda x: str(TIPI_ICMP[m[1]].get(x[0], x[0])), m[2]), testo)
+    return re.sub(r"(l4proto|icmp type|icmpv6 type) (!= )?\{([^}]*)\}", lambda m: f"{m[1]} {m[2] or ''}{{ {', '.join(sorted(_voci(m[3])))} }}", testo)
 
 
 def separa(zona):
@@ -60,7 +65,7 @@ def leggi(regola):
     testo = uguaglia_paesi(regola["text"])
     r = {"n": regola["n"], "testo": regola["text"], "tipo": regola["type"], "catena": regola.get("chain", ""), "da": "", "a": "", "proto": "", "porta": "",
          "sorgente": "", "azione": "", "nome": "", "log": False, "altro": "", "scritto_da": "", "scritto_a": "", "prefisso": "",
-         "ips": "", "linea": "", "solo": False, "famiglia": ""}   # famiglia: "4", "6", o "" se vale per tutti e due
+         "ips": "", "linea": "", "solo": False, "messaggio": "", "famiglia": ""}   # messaggio: il tipo ICMP; famiglia: "4", "6", o "" se vale per tutti e due
     if regola["type"] != "rule":
         r["altro"] = testo
         return r
@@ -101,12 +106,17 @@ def leggi(regola):
         r["azione"] = m[1]
     r["altro"] = " ".join(re.sub(r"\bcounter\b", " ", testo).split())
     icmp = uguaglia_icmp(r["altro"])
-    if r["azione"] and (m := _SERVIZIO.fullmatch(icmp)) and not (r["proto"] and (m[2] or m[3] or "l4proto" in icmp)):
-        porte = re.findall(r"th ([sd])port (\{[^}]*\}|\S+)", m[5] or "")
+    nf, resto = re.fullmatch(r"(?:meta nfproto ipv([46]) ?)?(.*)", icmp).groups()
+    if r["azione"] and not r["proto"] and resto in FORME_ICMP:
+        r["altro"], r["proto"] = "", "ICMP"
+        r["messaggio"], versione = FORME_ICMP[resto]
+        r["famiglia"] = r["famiglia"] or nf or versione
+    elif r["azione"] and (m := _SERVIZIO.fullmatch(icmp)) and not (r["proto"] and "l4proto" in icmp):
+        porte = re.findall(r"th ([sd])port (\{[^}]*\}|\S+)", m[3] or "")
         if len({lato for lato, _ in porte}) == len(porte):
             r["altro"] = ""
-            r["famiglia"] = r["famiglia"] or m[1] or ("4" if m[2] else "6" if m[3] else "")
-            r["proto"] = r["proto"] or ("PING" if m[2] or m[3] or m[6] else (m[4] or "tcp+udp").upper() if m[5] is not None else "")
+            r["famiglia"] = r["famiglia"] or m[1] or ""
+            r["proto"] = r["proto"] or ((m[2] or "tcp+udp").upper() if m[3] is not None else "")
             for lato, x in porte:
                 r["sorgente" if lato == "s" else "porta"] = "" if x == "1-65535" else x
     else:
@@ -147,7 +157,7 @@ def modulo(r):
         return None
     # 0.0.0.0/0 e ::/0 sono la versione di IP, un campo vuoto vale per tutte e due. Con un indirizzo vero la versione è la sua
     da, a = ("" if x in OVUNQUE else x for x in (r["scritto_da"], r["scritto_a"]))
-    return {"nome": r["nome"], "azione": r["azione"], "proto": next(k for k, v in PROTOCOLLI.items() if v == r["proto"]), "porta": r["porta"] or "any",
+    return {"nome": r["nome"], "azione": r["azione"], "proto": next(k for k, v in PROTOCOLLI.items() if v == r["proto"]), "messaggio": r["messaggio"], "porta": r["porta"] or "any",
             "famiglia": "" if any(x and not x.startswith("geo:") for x in (da, a)) else r["famiglia"], "da": da, "a": a, "sorgente": r["sorgente"], "log": r["log"], "ips": r["ips"], "linea": r["linea"], "solo": r["solo"]}
 
 
@@ -188,27 +198,36 @@ def _porta_scritta(x):
 
 def da_scrivere(f, zona, icmp=False):
     """Dal modulo alle regole: [(campi, parole per firewallo-ctl)]. Di solito una. Due, IPv4 e poi IPv6, se ci sono indirizzi
-    di tutti e due i tipi. icmp: questo Firewallo ha il comando icmp. Senza, anche un ping per tutti e due sono due regole."""
+    di tutti e due i tipi. icmp: questo Firewallo ha il comando icmp. Senza c'è solo il ping, e per tutti e due sono due regole."""
     da, a, scelta, proto = per_famiglia(f["da"]), per_famiglia(f["a"]), f["famiglia"] if f["famiglia"] in ("4", "6") else "", f["proto"]
     trovate = set(da) | set(a)
     if da and a and set(da) != set(a):
         raise ErroreModulo(N("Origine e destinazione devono avere gli stessi tipi di indirizzo: IPv4 da tutte e due le parti, IPv6 da tutte e due, o uno per tipo da ogni parte."))
     if scelta and trovate - {scelta}:
         raise ErroreModulo(N("Gli indirizzi scritti non sono della versione IP scelta."))
-    if proto in ("ping", "tutti") and (f["porta"] not in ("", "any") or f["sorgente"]):
+    if proto in ("icmp", "tutti") and (f["porta"] not in ("", "any") or f["sorgente"]):
         raise ErroreModulo(N("Le porte ci sono solo con TCP e UDP: toglile o cambia protocollo."))
+    messaggio = f["messaggio"] if proto == "icmp" else ""
+    if messaggio and messaggio != "ping" and not icmp:
+        raise ErroreModulo(N("Questo Firewallo nelle regole conosce solo il ping: per gli altri messaggi ICMP va aggiornato."))
+    if messaggio == "timestamp":                       # in IPv6 non esiste
+        if "6" in (scelta, *trovate):
+            raise ErroreModulo(N("La richiesta dell'ora esiste solo in IPv4."))
+        scelta = "4"
+    # Per nft sono due regole: il ping di un Firewallo senza il comando, e "tutti gli altri"
+    doppia = proto == "icmp" and (not icmp or messaggio == "other")
     paesi_scelti = f["da"].startswith("geo:") or f["a"].startswith("geo:")
     fuori = []
-    for v in sorted(trovate) or ([scelta] if scelta else ["4", "6"] if proto == "ping" and not icmp else [""]):
+    for v in sorted(trovate) or ([scelta] if scelta else ["4", "6"] if doppia else [""]):
         c = {**f, "famiglia": "" if trovate else v, "da": da[v] if da else f["da"], "a": a[v] if a else f["a"]}
         if v == "6":
             c["linea"] = c["solo"] = ""                # SD-WAN è solo IPv4
         scritti = dict(c)
-        if v and not trovate and (proto != "ping" or icmp or paesi_scelti):
+        if v and not trovate and (proto != "icmp" or icmp or paesi_scelti):
             # Senza un indirizzo la versione si dice con "tutto IPv4" o "tutto IPv6" dalla parte libera
             libero = next((k for k in ("da", "a") if not c[k]), None)
             if not libero:
-                raise ErroreModulo(N("Con i paesi da tutte e due le parti la regola vale per IPv4 e IPv6 insieme, e non per il ping."))
+                raise ErroreModulo(N("Con i paesi da tutte e due le parti la regola vale per IPv4 e IPv6 insieme. Scegli i paesi da una parte sola, o cambia versione IP o messaggio."))
             scritti[libero] = next(x for x, fam in OVUNQUE.items() if fam == v)
         fuori.append((c, _parole(scritti, zona, v, icmp)))
     return fuori
@@ -218,8 +237,8 @@ def _parole(f, zona, famiglia, icmp):
     azione = f["azione"] if f["azione"] in AZIONI else "accept"
     scelte = (["ips", f["ips"]] if f["ips"] else []) + (["sdwan", f["linea"]] + (["only"] if f["solo"] else []) if f["linea"] and sceglie_linea(zona) else [])
     scelte = scelte if azione == "accept" else []
-    if f["proto"] in ("tcp", "udp") or (f["proto"] == "ping" and icmp):
-        parole = ["icmp", "ping"] if f["proto"] == "ping" else [f["proto"], f["porta"] or "any"]
+    if f["proto"] in ("tcp", "udp") or (f["proto"] == "icmp" and icmp):
+        parole = ["icmp", f["messaggio"]] if f["proto"] == "icmp" else [f["proto"], f["porta"] or "any"]
         for parola, campo in (("from", "da"), ("to", "a"), ("sport", "sorgente"), ("comment", "nome")):
             parole += [parola, f[campo]] if f[campo] else []
         return parole + (["log"] if f["log"] else []) + scelte + [azione]
@@ -233,7 +252,7 @@ def _parole(f, zona, famiglia, icmp):
             testo.append(f"geo {lato} {'!= ' if tranne else ''}{','.join(codici)}")
         elif f[campo]:
             testo.append(f"{'ip6' if famiglia == '6' else 'ip'} {lato} {f[campo]}")
-    if f["proto"] == "ping":
+    if f["proto"] == "icmp":
         testo.append(f"{'icmpv6' if famiglia == '6' else 'icmp'} type echo-request")
     elif f["proto"] == "tcpudp":
         testo.append("meta l4proto { tcp, udp }")
@@ -476,6 +495,7 @@ MESSAGGI_ICMP = {
     "redirect": (N("Cambio di strada"), N("Dice a una macchina di usare un altro router. Di solito non serve, e si può usare per deviare il traffico.")),
     "timestamp": (N("Richiesta dell'ora"), N("Chiede l'ora a una macchina, solo in IPv4. Di solito non serve.")),
     "other": (N("Tutti gli altri"), N("I tipi rari. Quelli indispensabili a IPv6 e alla dimensione dei pacchetti passano sempre e qui non ci sono."))}
+MESSAGGI_REGOLA = {**{k: v[0] for k, v in MESSAGGI_ICMP.items()}, "any": N("Tutti")}
 SCELTE_ICMP = {"on": N("Passa sempre"), "off": N("Bloccato sempre"), "rules": N("Decidono le regole")}
 
 
@@ -696,7 +716,7 @@ def firma(r):
     """Quello che la regola fa, uguale per la riga del file e per come la mostra nft."""
     altro = re.sub(r"\{([^}]*)\}", lambda m: "{" + ",".join(sorted(_voci(m[1]))) + "}", uguaglia_icmp(r["altro"]).replace('"', ""))
     altro = re.sub(r"\breject with icmpx?(?: type)? port-unreachable", "reject", altro)
-    return (*(tuple(sorted(map(_rete, _voci(r[k])))) for k in ("da", "a")), r["famiglia"], r["proto"],
+    return (*(tuple(sorted(map(_rete, _voci(r[k])))) for k in ("da", "a")), r["famiglia"], r["proto"], r["messaggio"],
             *(tuple(sorted(_porta(v, r["proto"]) for v in _voci(r[k]))) for k in ("sorgente", "porta")),
             r["azione"], r["nome"], r["prefisso"].strip(), " ".join(altro.split()))
 
@@ -793,7 +813,7 @@ def corrisponde(r, v):
             return any(a <= int(p) <= b for a, b in limiti)
         except ValueError:
             return True
-    protocolli = {"PING": ("ICMP", "ICMPv6")}.get(r["proto"], r["proto"].split("+"))
+    protocolli = {"ICMP": ("ICMP", "ICMPv6")}.get(r["proto"], r["proto"].split("+"))
     if r["famiglia"] and v["SRC"] and (":" in v["SRC"]) != (r["famiglia"] == "6"):
         return False
     return (not r["proto"] or v["PROTO"] in protocolli) and all(not r[k] or dentro(v[c], _voci(r[k])) for k, c in (("da", "SRC"), ("a", "DST"))) \

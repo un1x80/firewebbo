@@ -33,7 +33,7 @@
 {% macro protocollo(scelto='') %}<label>{{ _('Protocollo') }}<select name="proto"><option value="tcp">TCP</option><option value="udp"{% if scelto == 'udp' %} selected{% endif %}>UDP</option></select></label>{% endmacro %}
 
 {# Per le regole del filtro. pagina.js nasconde le porte con Ping e Tutti #}
-{% macro servizio(scelto='') %}<label>{{ _('Protocollo') }}<select name="proto">{% for k, v in (('tcp', 'TCP'), ('udp', 'UDP'), ('tcpudp', _('TCP e UDP')), ('ping', 'Ping'), ('tutti', _('Tutti'))) %}<option value="{{ k }}"{% if k == scelto %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>{% endmacro %}
+{% macro servizio(scelto='') %}<label>{{ _('Protocollo') }}<select name="proto">{% for k, v in (('tcp', 'TCP'), ('udp', 'UDP'), ('tcpudp', _('TCP e UDP')), ('icmp', 'ICMP'), ('tutti', _('Tutti'))) %}<option value="{{ k }}"{% if k == scelto %} selected{% endif %}>{{ v }}</option>{% endfor %}</select></label>{% endmacro %}
 
 {# I blocchi di siti e app guardano solo IPv4 #}
 {% macro siti_ipv6() %}{% if d.stato and d.stato.ipv6 %}<p class="avviso medio">{{ _h('<b>Questi blocchi valgono solo per IPv4.</b> Una macchina che ha anche IPv6 può aprire lo stesso i siti bloccati. Se succede, <a href="{p1}">ferma l\'IPv6 dalla LAN verso internet</a> con una regola: le macchine useranno IPv4.', p1=url_for('regola_nuova', da='lan', a='wan', proto='tutti', famiglia='6', azione='reject', nome='niente IPv6 verso internet', cima=1)) }}</p>{% endif %}{% endmacro %}

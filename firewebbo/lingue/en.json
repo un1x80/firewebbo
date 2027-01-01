@@ -1072,7 +1072,6 @@
  "Origine e destinazione devono avere gli stessi tipi di indirizzo: IPv4 da tutte e due le parti, IPv6 da tutte e due, o uno per tipo da ogni parte.": "Source and destination must have the same kinds of address: IPv4 on both sides, IPv6 on both, or one of each on both sides.",
  "Gli indirizzi scritti non sono della versione IP scelta.": "The addresses do not match the IP version you chose.",
  "Le porte ci sono solo con TCP e UDP: toglile o cambia protocollo.": "Only TCP and UDP have ports: remove them or change the protocol.",
- "Con i paesi da tutte e due le parti la regola vale per IPv4 e IPv6 insieme, e non per il ping.": "With countries on both sides the rule works for IPv4 and IPv6 together, and not for ping.",
  "Nel nome vanno bene lettere senza accenti, numeri, spazi e _ . , : / -": "The name can have letters without accents, numbers, spaces and _ . , : / -",
  "Regola IPv4 scritta.": "IPv4 rule written.",
  "Regola IPv6 scritta. Non sono ancora attive: premi Applica.": "IPv6 rule written. They are not active yet: press Apply.",
@@ -1116,9 +1115,7 @@
  "Passa sempre": "Always allowed",
  "Bloccato sempre": "Always blocked",
  "Decidono le regole": "Rules decide",
- "Per ora questa regola sul ping non conta: da {da} a {a} il ping non è deciso dalle regole. Per cambiarlo, in Ping e ICMP scegli «Decidono le regole».": "For now this ping rule has no effect: from {da} to {a} pings are not decided by the rules. To change that, choose “Rules decide” in Ping and ICMP.",
  "Ping e ICMP cambiati": "Ping and ICMP changed",
- "La regola conta solo dove in <a href=\"{p1}\">Ping e ICMP</a> è scelto «Decidono le regole». Se non hai cambiato niente: dalla WAN verso l'interno e dalla DMZ verso LAN e VPN.": "The rule has effect only where <a href=\"{p1}\">Ping and ICMP</a> is set to “Rules decide”. If you changed nothing: from the WAN inwards, and from the DMZ to LAN and VPN.",
  "Qui vedi le scelte scritte nel file: non sono ancora tutte attive. Premi Applica.": "These are the choices written in the file: not all of them are active yet. Press Apply.",
  "Messaggio": "Message",
  "Verso {p1}": "To {p1}",
@@ -1131,5 +1128,12 @@
  "Di serie questi messaggi vengono quasi tutti scartati prima delle regole. Se ti serve una regola che li accetta, scrivi prima sul firewall <code>firewallo-ctl icmp set wan2fw {p1} rules</code>, con la tua zona.": "By default most of these messages are dropped before the rules. If you need a rule that accepts them, first run <code>firewallo-ctl icmp set wan2fw {p1} rules</code> on the firewall, with your zone.",
  "Quelli bloccati si vedono nei log come <a href=\"{p1}\">ICMP_DROP</a>.": "The blocked ones appear in the logs as <a href=\"{p1}\">ICMP_DROP</a>.",
  "Questo Firewallo non sa ancora gestire il ping zona per zona: aggiornalo a una versione con il comando <code>firewallo-ctl icmp</code>.": "This Firewallo cannot manage pings zone by zone yet: update it to a version with the command <code>firewallo-ctl icmp</code>.",
- "In firewallo.conf ci sono voci di ICMP_RULES scritte male, che non valgono: {p1}": "firewallo.conf has malformed ICMP_RULES entries, which have no effect: {p1}"
+ "In firewallo.conf ci sono voci di ICMP_RULES scritte male, che non valgono: {p1}": "firewallo.conf has malformed ICMP_RULES entries, which have no effect: {p1}",
+ "Per ora questa regola non conta: da {da} a {a} «{cosa}» non è deciso dalle regole. Per cambiarlo, in Ping e ICMP scegli «Decidono le regole».": "For now this rule has no effect: from {da} to {a} “{cosa}” is not decided by the rules. To change that, choose “Rules decide” in Ping and ICMP.",
+ "Per ora questa regola non conta: da {da} a {a} «{cosa}» viene scartato prima delle regole. Per cambiarlo, sul firewall: {comando}": "For now this rule has no effect: from {da} to {a} “{cosa}” is dropped before the rules. To change that, on the firewall: {comando}",
+ "La regola conta solo dove in <a href=\"{p1}\">Ping e ICMP</a> per quel messaggio è scelto «Decidono le regole». Il ping, se non hai cambiato niente: dalla WAN verso l'interno e dalla DMZ verso LAN e VPN.": "The rule has effect only where <a href=\"{p1}\">Ping and ICMP</a> is set to “Rules decide” for that message. For pings, if you changed nothing: from the WAN inwards, and from the DMZ to LAN and VPN.",
+ "Con i paesi da tutte e due le parti la regola vale per IPv4 e IPv6 insieme. Scegli i paesi da una parte sola, o cambia versione IP o messaggio.": "With countries on both sides the rule is for IPv4 and IPv6 together. Choose countries on one side only, or change the IP version or the message.",
+ "Questo Firewallo nelle regole conosce solo il ping: per gli altri messaggi ICMP va aggiornato.": "In the rules this Firewallo only knows pings: update it to use the other ICMP messages.",
+ "La richiesta dell'ora esiste solo in IPv4.": "The timestamp request exists only in IPv4.",
+ " (solo IPv4)": " (IPv4 only)"
 }

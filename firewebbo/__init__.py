@@ -102,7 +102,7 @@ def crea_app(cartella=None):
     app.jinja_env.filters["migliaia"] = lingua.numero
     app.jinja_env.filters["paesi"] = regole.paesi
     app.jinja_env.filters["eccezioni"] = regole.eccezioni
-    app.jinja_env.globals.update(ZONE=regole.ZONE, NOMI=regole.NOMI, AZIONI=regole.AZIONI, OVUNQUE=regole.OVUNQUE, separa=regole.separa,
+    app.jinja_env.globals.update(ZONE=regole.ZONE, NOMI=regole.NOMI, MESSAGGI_REGOLA=regole.MESSAGGI_REGOLA, AZIONI=regole.AZIONI, OVUNQUE=regole.OVUNQUE, separa=regole.separa,
                                  _=lingua.html, _h=lingua.html_ricco, LINGUA=lingua.scelta, LINGUE=lingua.NOMI,
                                  TESTI_JS=lambda: {t: T(t) for t in lingua.NELLA_PAGINA})
 
@@ -430,7 +430,7 @@ def crea_app(cartella=None):
         if f"{da}2{a}" not in ZONE_VALIDE:
             abort(404)
         # Anche già compilata da un link: un avviso può proporre la regola che serve
-        proposta = {k: request.args[k] for k in ("nome", "proto", "famiglia", "azione", "cima") if k in request.args}
+        proposta = {k: request.args[k] for k in ("nome", "proto", "messaggio", "famiglia", "azione", "cima") if k in request.args}
         return render_template("regola.html", pagina="regole", d=leggi(SCELTE_REGOLA), da=da, a=a, cambio=None, semplice=True,
                                libera=request.args.get("come") == "testo", modulo=scritto_prima() or proposta)
 
@@ -446,6 +446,8 @@ def crea_app(cartella=None):
                 flash("Questa regola non c'è più.", "male")
             return redirect(url_for("regole_inizio"))
         campi_regola = regole.modulo(r)
+        if campi_regola and campi_regola["messaggio"] not in ("", "ping") and d["stato"] and not d["icmp"]:
+            campi_regola = None                        # quel Firewallo non saprebbe riscriverla
         libera = campi_regola is None or ("testo" in scritto if scritto else request.args.get("come") == "testo")
         da, a = regole.separa(zona)
         return render_template("regola.html", pagina="regole", d=d, da=da, a=a, cambio=r, semplice=campi_regola is not None,
@@ -496,13 +498,14 @@ def crea_app(cartella=None):
     @serve_firewall
     def aggiungi(zona=None):
         zona = zona_scelta(zona)
-        f = campi("proto", "porta", "da", "a", "sorgente", "nome", "azione", "log", "n", "cima", "ips", "linea", "solo", "famiglia")
-        if f["proto"] not in regole.PROTOCOLLI:
+        f = campi("proto", "porta", "da", "a", "sorgente", "nome", "azione", "log", "n", "cima", "ips", "linea", "solo", "famiglia", "messaggio")
+        f["messaggio"] = (f["messaggio"] or "ping") if f["proto"] == "icmp" else ""
+        if f["proto"] not in regole.PROTOCOLLI or f["messaggio"] and f["messaggio"] not in regole.MESSAGGI_REGOLA:
             abort(400)
         if not con_paesi(f, "da", "a"):
             return riapri_regola(zona, f)
         try:
-            righe = regole.da_scrivere(f, zona, f["proto"] == "ping" and ha_icmp())
+            righe = regole.da_scrivere(f, zona, f["proto"] == "icmp" and ha_icmp())
         except ErroreFirewall as e:
             flash(str(e), "male")
             return riapri_regola(zona, f)
@@ -527,7 +530,7 @@ def crea_app(cartella=None):
         return redirect(url_for("regole_inizio", _anchor=f"r-{zona}-{fatta}"))
 
     def ha_icmp():
-        """Questo Firewallo sa scrivere le regole per il ping, una per IPv4 e IPv6?"""
+        """Questo Firewallo sa scrivere le regole per tipo di messaggio ICMP?"""
         try:
             return bool(collega(attuale()).esegui("icmp", "wan2fw"))
         except ErroreFirewall as e:
@@ -553,8 +556,13 @@ def crea_app(cartella=None):
             fatto = cambia("Regola aggiunta", f"{zona}: {' '.join(parole)}", "add", zona, *parole, fatto=detto)
         if fatto and fatto.get("note") and not g.get("nota_icmp"):
             g.nota_icmp = True                         # una volta, anche se le regole sono due
-            flash("Per ora questa regola sul ping non conta: da {da} a {a} il ping non è deciso dalle regole. Per cambiarlo, in Ping e ICMP scegli «Decidono le regole».",
-                  "medio", **dict(zip(("da", "a"), (regole.NOMI[z] for z in regole.separa(zona)))))
+            tipo = "ping" if f["messaggio"] == "any" else f["messaggio"]
+            valori = {"cosa": T(regole.MESSAGGI_REGOLA[tipo]), **dict(zip(("da", "a"), (regole.NOMI[z] for z in regole.separa(zona))))}
+            if tipo in ("redirect", "other"):          # di serie sembrano già decisi dalle regole, ma vengono scartati prima
+                flash("Per ora questa regola non conta: da {da} a {a} «{cosa}» viene scartato prima delle regole. Per cambiarlo, sul firewall: {comando}",
+                      "medio", comando=f"firewallo-ctl icmp set {zona} {tipo} rules", **valori)
+            else:
+                flash("Per ora questa regola non conta: da {da} a {a} «{cosa}» non è deciso dalle regole. Per cambiarlo, in Ping e ICMP scegli «Decidono le regole».", "medio", **valori)
         if fatto and not f["n"] and request.form.get("cima") and str(fatto.get("n", "1")).isdigit() and int(fatto["n"]) > 1:
             # in cima alla catena: nft usa la prima regola che corrisponde (blocchi proposti da BlueView)
             if agisci("Regola spostata in cima", f"{zona}: {fatto['n']} → 1", "move", zona, int(fatto["n"]), 1):

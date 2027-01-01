@@ -162,14 +162,14 @@ if (bottoneLog) {
   dice();
 }
 
-// Porte solo con TCP e UDP. La versione IP si sceglie solo senza indirizzi, altrimenti è la loro
+// Porte solo con TCP e UDP, il messaggio solo con ICMP. La versione IP si sceglie solo senza indirizzi, altrimenti è la loro
 const versioneIp = document.querySelector(".senza-indirizzo");
 if (versioneIp) {
   const campi = versioneIp.closest("form").elements;
   const mostra = () => {
-    const porte = !["ping", "tutti"].includes(campi.proto.value);
+    const porte = !["icmp", "tutti"].includes(campi.proto.value);
     document.querySelectorAll(".se-porte").forEach((s) => { s.hidden = !porte; s.querySelector("input").disabled = !porte; });
-    document.querySelector(".se-ping").hidden = campi.proto.value !== "ping";
+    document.querySelectorAll(".se-icmp").forEach((s) => { s.hidden = campi.proto.value !== "icmp"; });
     versioneIp.hidden = campi.famiglia.disabled = ["da", "a"].some((k) => campi[k].value.trim() && !campi[`${k}_modo`]?.value);
   };
   versioneIp.closest("form").addEventListener("input", mostra);
