@@ -126,6 +126,7 @@ table ip nat {
                 ("meta nfproto ipv6 udp dport 53 counter drop", ("UDP", "53", "", "6", "udp", "6")),
                 ("meta l4proto { tcp, udp } th dport 443 th sport 5 counter accept", ("TCP+UDP", "443", "5", "", "tcpudp", "")),
                 ("icmp type echo-request counter accept", ("PING", "", "", "4", "ping", "4")), ("icmpv6 type 128 counter drop", ("PING", "", "", "6", "ping", "6")),
+                ("meta l4proto . @th,0,8 { 1 . 8, 58 . 128 } counter accept", ("PING", "", "", "", "ping", "")), ("geo saddr IT meta l4proto . @th,0,8 { ipv6-icmp . 0x80, icmp . 0x8 } accept", ("PING", "", "", "", "ping", "")),
                 ("counter drop", ("", "", "", "", "tutti", "")), ("geo saddr IT ip daddr 0.0.0.0/0 counter accept", ("", "", "", "4", "tutti", "4"))):
             r = self.leggi(testo)
             m = regole.modulo(r)
@@ -135,6 +136,18 @@ table ip nat {
             r = self.leggi(testo)
             self.assertTrue(r["altro"], testo)
             self.assertIsNone(regole.modulo(r), testo)
+        # Le regole ICMP come le scrive Firewallo e come le mostra nft 1.1
+        for scritta, mostrata, fam in (
+                ("meta l4proto { 1, 58 }", "meta l4proto { ipv6-icmp, icmp }", ""), ("meta l4proto 1", "meta l4proto icmp", "4"), ("meta l4proto 58", "meta l4proto ipv6-icmp", "6"),
+                ("meta l4proto . @th,0,8 { 1 . 8, 58 . 128 }", "meta l4proto . @th,0,8 { icmp . 0x8, ipv6-icmp . 0x80 }", ""),
+                ("meta l4proto . @th,0,8 { 1 . 11, 58 . 3 }", "meta l4proto . @th,0,8 { ipv6-icmp . 0x3, icmp . 0xb }", ""),
+                ("ip saddr 10.0.0.1 icmp type 8", "ip saddr 10.0.0.1 icmp type echo-request", "4"), ("icmpv6 type 137", "icmpv6 type nd-redirect", "6"),
+                ("icmp type { 13, 14 }", "icmp type { timestamp-request, timestamp-reply }", "4"),
+                ("icmp type != { 0, 3, 5, 8, 11-14 }", "icmp type != { echo-reply, destination-unreachable, redirect, echo-request, 11-14 }", "4"),
+                ("icmpv6 type != { 1-4, 128-137, 143 }", "icmpv6 type != { 1-4, 128-137, mld2-listener-report }", "6")):
+            a, b = (self.leggi(x + " counter accept") for x in (scritta, mostrata))
+            self.assertEqual((regole.firma(a), a["famiglia"]), (regole.firma(b), fam), scritta)
+        self.assertNotEqual(*(regole.firma(self.leggi(f"meta l4proto . @th,0,8 {{ 1 . {x}, 58 . 1 }} accept")) for x in (3, 5)))
         # IPv4 e IPv6 uguali nel resto sono regole diverse, anche nei contatori e nei log
         self.assertNotEqual(*(regole.firma(self.leggi(f"{x} tcp dport 1 counter accept")) for x in ("ip saddr 0.0.0.0/0", "ip6 saddr ::/0")))
         v = {"SRC": "2001:db8::1", "DST": "2001:db8::2", "PROTO": "ICMPv6", "SPT": "", "DPT": ""}
@@ -146,8 +159,8 @@ table ip nat {
     def test_dal_modulo_alle_regole(self):
         base = dict.fromkeys(("porta", "da", "a", "sorgente", "log", "ips", "linea", "solo", "famiglia", "nome"), "") | {"proto": "tcp", "azione": "accept"}
 
-        def parole(**f):
-            return [" ".join(p) for _, p in regole.da_scrivere({**base, **f}, "lan2wan")]
+        def parole(icmp=False, **f):
+            return [" ".join(p) for _, p in regole.da_scrivere({**base, **f}, "lan2wan", icmp)]
         self.assertEqual(parole(porta="80"), ["tcp 80 accept"])
         self.assertEqual(parole(porta="80", famiglia="6"), ["tcp 80 from ::/0 accept"])
         self.assertEqual(parole(porta="80", famiglia="4", da="geo:IT"), ["tcp 80 from geo:IT to 0.0.0.0/0 accept"])
@@ -155,6 +168,9 @@ table ip nat {
         self.assertEqual(parole(porta="80", da="10.0.0.5 2001:db8::5", a="2001:db8:1::/64 10.1.0.0/24"),
                          ["tcp 80 from 10.0.0.5 to 10.1.0.0/24 accept", "tcp 80 from 2001:db8::5 to 2001:db8:1::/64 accept"])
         self.assertEqual(parole(proto="ping", azione="drop"), ["rule icmp type echo-request counter drop", "rule icmpv6 type echo-request counter drop"])
+        for f, atteso in (({}, ["icmp ping accept"]), ({"famiglia": "6", "nome": "sei", "log": "1"}, ["icmp ping from ::/0 comment sei log accept"]), ({"da": "geo:IT", "a": "geo:FR"}, ["icmp ping from geo:IT to geo:FR accept"]),
+                          ({"da": "10.0.0.1 2001:db8::1"}, ["icmp ping from 10.0.0.1 accept", "icmp ping from 2001:db8::1 accept"])):
+            self.assertEqual(parole(True, proto="ping", **f), atteso)
         for f in ({"da": "10.0.0.1", "a": "::1"}, {"da": "10.0.0.1 ::1", "a": "10.0.0.2"}, {"da": "10.0.0.1 10.0.0.2"}, {"da": "10.0.0.1", "famiglia": "6"}, {"da": "fe80::1%x"}, {"da": "$(x)"},
                   {"proto": "tutti", "porta": "80"}, {"proto": "ping", "sorgente": "80"}, {"proto": "tcpudp", "porta": "0"}, {"proto": "tcpudp", "porta": "9-1"}, {"proto": "tcpudp", "porta": "80 accept"},
                   {"proto": "tutti", "nome": 'a"b'}, {"da": "geo:IT", "a": "geo:FR", "famiglia": "4"}):
@@ -1171,6 +1187,13 @@ class Pagine(unittest.TestCase):
         self.assertIn("Regola IPv6 scritta", p)
         self.manda("/regole/aggiungi", **base, proto="tcpudp", porta="8000:8010", sorgente="53", nome="due porte")
         self.manda("/regole/aggiungi", **base, proto="ping", nome="ping doppio")
+        if "do_icmp" in (self.d / "usr/sbin/firewallo-ctl").read_text():
+            # Una regola sola per IPv4 e IPv6. Al suo posto le due di prima, che si devono riconoscere ancora
+            self.assertEqual([x.split("fw2vpns ", 1)[1].split(" comment")[0] for x in righe()[prima + 3:]], ["meta l4proto . @th,0,8 { 1 . 8, 58 . 128 } counter accept"])
+            m = self.pagina(f"/regole/fw2vpns/{prima + 4}")
+            self.manda("/regole/fw2vpns/togli", n=prima + 4, prima=html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1]))
+            for t in ("icmp", "icmpv6"):
+                self.manda("/regole/libera", zona_da="fw", zona_a="vpns", testo=f'{t} type echo-request counter accept comment "ping doppio"')
         self.manda("/regole/aggiungi", **base, proto="tutti", famiglia="6", nome="tutto il sei")
         self.manda("/regole/aggiungi", **base, proto="tcp", porta="22", famiglia="4", nome="solo quattro")
         nuove = [x.split("fw2vpns ", 1)[1] for x in righe()[prima:]]
@@ -1302,7 +1325,7 @@ class Pagine(unittest.TestCase):
         p = self.pagina("/nat")
         n, testo = re.search(r'name="n" value="(\d+)"><input type="hidden" name="prima" value="([^"]*8080[^"]*)"', p).groups()
         self.manda("/nat/togli", n=n, prima=testo.replace("&#34;", '"'))
-        self.assertNotIn("10.40.40.20:80", (self.d / "etc/firewallo/nat/firewallo.nat").read_text())
+        self.assertNotIn("tcp dport 8080", (self.d / "etc/firewallo/nat/firewallo.nat").read_text())
         self.assertIn('value="male"', self.manda("/nat/pubblica", interfaccia="ens19", proto="tcp", porta="1", verso="male").get_data(as_text=True))
 
     def test_modifica(self):
@@ -1530,6 +1553,83 @@ class Pagine(unittest.TestCase):
         self.assertIn("Protezione DoS cambiata", self.pagina("/registro"))
         self.manda("/dos")                                                                    # tutto spento
         self.assertNotIn("dos_", self.applica())
+
+    def test_icmp(self):
+        p = self.pagina("/icmp")
+        conf = self.d / "etc/firewallo/firewallo.conf"
+        if "do_icmp" not in (self.d / "usr/sbin/firewallo-ctl").read_text():                 # Firewallo senza il comando icmp
+            self.assertIn("non sa ancora gestire il ping", p)
+            return
+        prima = conf.read_text()
+
+        def scelto(p, zona):
+            return re.search(rf'<select name="{zona}".*?<option value="(\w+)" selected', p, re.S)[1]
+        self.assertEqual([scelto(p, z) for z in ("wan2fw", "wan2lan", "dmz2lan", "lan2wan")], ["on", "rules", "rules", "on"])
+        self.assertNotIn('name="fw2wan"', p)                                                  # i ping del firewall non si cambiano
+        self.assertNotIn("Di serie:", p)
+        self.assertIn("Niente da cambiare", self.manda("/icmp", tipo="ping", wan2fw="on", fw2wan="off").get_data(as_text=True))
+        self.assertEqual(conf.read_text(), prima)
+        for no in ({"tipo": "boh"}, {"tipo": "ping", "wan2fw": "forse"}):
+            self.assertEqual(self.manda("/icmp", **no).status_code, 400)
+        self.assertEqual(self.c.get("/icmp?tipo=boh").status_code, 404)
+        # più valori insieme, un messaggio solo
+        p = self.manda("/icmp", tipo="ping", wan2fw="off", lan2dmz="off", wan2dmz="on", lan2wan="on").get_data(as_text=True)
+        self.assertEqual((p.count("Modifica scritta"), p.count("Di serie:"), "non sono ancora tutte attive" in p), (1, 3, True))
+        self.assertEqual(sorted(re.search(r'(?m)^ICMP_RULES="(.*)"', conf.read_text())[1].split()), ["lan2dmz:ping:off", "wan2dmz:ping:on", "wan2fw:ping:off"])
+        self.assertIn("ICMP_wan2fw_ping_off", self.applica())
+        p = self.pagina("/icmp")
+        self.assertNotIn("non sono ancora tutte attive", p)
+        self.assertEqual(scelto(p, "wan2fw"), "off")
+        self.assertIn("Ping e ICMP cambiati", self.pagina("/registro"))
+        # una pagina aperta prima non rimette quello che intanto è cambiato
+        self.manda("/icmp", **{"tipo": "ping", "wan2fw": "on", "prima-wan2fw": "on", "lan2dmz": "on", "prima-lan2dmz": "off"})
+        p = self.pagina("/icmp")
+        self.assertEqual((scelto(p, "wan2fw"), scelto(p, "lan2dmz")), ("off", "on"))
+        # la regola: avviso finché non conta, poi una sola per IPv4 e IPv6, riconosciuta anche caricata
+        regola = {"zona_da": "wan", "zona_a": "fw", "proto": "ping", "azione": "accept", "nome": "chi pinga"}
+        p = self.manda("/regole/aggiungi", **regola).get_data(as_text=True)
+        self.assertIn("da WAN a Firewall il ping non è deciso dalle regole", p)
+        self.manda("/icmp", tipo="ping", wan2fw="rules")
+        self.assertNotIn("non è deciso dalle regole", self.manda("/regole/aggiungi", **{**regola, "nome": "altro ping"}).get_data(as_text=True))
+        self.applica()
+        viste = [x for x in re.findall(r'(?s)<tr [^>]*id="r-wan2fw-\d+".*?</tr>', self.pagina("/regole")) if "chi pinga" in x or "altro ping" in x]
+        self.assertEqual(len(viste), 2)
+        for x in viste:
+            self.assertIn("v4+v6", x)
+            self.assertNotIn("Non attiva", x)
+        for nome in ("altro ping", "chi pinga"):
+            n = int(re.search(r'id="r-wan2fw-(\d+)"', next(x for x in re.findall(r'(?s)<tr [^>]*id="r-wan2fw-\d+".*?</tr>', self.pagina("/regole")) if nome in x))[1])
+            m = self.pagina(f"/regole/wan2fw/{n}")
+            self.assertRegex(m, r'<option value="ping" selected>')
+            self.manda("/regole/wan2fw/togli", n=n, prima=html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1]))
+        # voci sbagliate nel file: un Firewallo che le dice le fa vedere
+        vero = Firewall.esegui
+        with mock.patch.object(Firewall, "esegui", lambda fw, *c, **k: {**vero(fw, *c, **k), **({"wrong": ["wan2fw:ping:<boh>"]} if c[0] == "icmp" else {})}):
+            self.assertIn("non valgono: wan2fw:ping:&lt;boh&gt;", self.pagina("/icmp"))
+        # di nuovo di serie: nel file non resta niente
+        self.manda("/icmp", tipo="ping", wan2fw="on", wan2dmz="rules")
+        self.manda("/icmp", tipo="redirect", wan2fw="off")
+        self.assertIn('ICMP_RULES="wan2fw:redirect:off"', conf.read_text())
+        self.manda("/icmp", tipo="redirect", wan2fw="rules")
+        self.assertIn('ICMP_RULES=""', conf.read_text())
+        self.assertNotIn("ICMP_", self.applica())
+
+    def test_icmp_firewallo_di_prima(self):
+        """Senza il comando icmp la pagina lo dice e il ping resta in due regole."""
+        vero, scritti = Firewall.esegui, []
+
+        def finto(fw, *c, **k):
+            if c[0] == "icmp":
+                raise ErroreFirewall("unknown command 'icmp'")
+            if c[0] == "add":
+                scritti.append(" ".join(c))
+                return {"ok": True, "n": 1}
+            return vero(fw, *c, **k)
+        with mock.patch.object(Firewall, "esegui", finto):
+            self.assertIn("non sa ancora gestire il ping", self.pagina("/icmp"))
+            self.assertIn("sono già permessi prima delle regole", self.pagina("/regole/nuova?da=wan&a=dmz&proto=ping"))
+            self.manda("/regole/aggiungi", zona_da="wan", zona_a="dmz", proto="ping", azione="accept")
+        self.assertEqual(scritti, ["add wan2dmz rule icmp type echo-request counter accept", "add wan2dmz rule icmpv6 type echo-request counter accept"])
 
     def test_come_collegare(self):
         p = self.pagina("/firewall")

@@ -151,6 +151,7 @@ progress { appearance: none; width: 100%; height: 6px; border: 0; border-radius:
 
 /* protezione DoS */
 .dos input:not([type=checkbox]) { width: 96px; font-variant-numeric: tabular-nums; } .dos td:nth-child(6), .dos thead tr:first-child th:nth-child(3), .dos thead tr:last-child th:nth-child(5) { border-left: 1px solid var(--linea); } .dos thead tr:last-child th:first-child { padding-left: 12px; }
+.icmp select { min-width: 150px; } .icmp select.on { border-color: var(--bene); } .icmp select.off { border-color: var(--male); } .icmp tbody th { background: none; }
 .spiegazione { margin-top: 20px; max-width: 860px; display: grid; gap: 8px; }
 
 /* IPS */

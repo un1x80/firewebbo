@@ -15,7 +15,16 @@ OVUNQUE = {"0.0.0.0/0": "4", "::/0": "6"}
 PROTOCOLLI = {"tcp": "TCP", "udp": "UDP", "tcpudp": "TCP+UDP", "ping": "PING", "tutti": ""}
 # Quello che resta di una regola tolti indirizzi, porte TCP o UDP, log e azione, se è tra le forme del modulo
 _SERVIZIO = re.compile(r"(?:meta nfproto ipv([46]))? ?(?:(icmp type (?:echo-request|8))|(icmpv6 type (?:echo-request|128))|"
-                       r"meta l4proto (?:(tcp|udp)|\{ ?(?:tcp, ?udp|udp, ?tcp) ?\})((?: th [sd]port (?:\{[^}]*\}|\S+)){0,2}))?")
+                       r"meta l4proto (?:(tcp|udp)|\{ ?(?:tcp, ?udp|udp, ?tcp) ?\})((?: th [sd]port (?:\{[^}]*\}|\S+)){0,2})|(meta l4proto \. @th,0,8 \{ icmp \. 8, ipv6-icmp \. 128 \}))?")
+# ICMP: nft mostra i nomi al posto dei numeri, e nelle coppie protocollo . tipo i numeri in esadecimale e in ordine qualsiasi
+TIPI_ICMP = {"icmp": {"echo-reply": 0, "destination-unreachable": 3, "source-quench": 4, "redirect": 5, "echo-request": 8, "router-advertisement": 9,
+                      "router-solicitation": 10, "time-exceeded": 11, "parameter-problem": 12, "timestamp-request": 13, "timestamp-reply": 14,
+                      "info-request": 15, "info-reply": 16, "address-mask-request": 17, "address-mask-reply": 18},
+             "icmpv6": {"destination-unreachable": 1, "packet-too-big": 2, "time-exceeded": 3, "parameter-problem": 4, "echo-request": 128, "echo-reply": 129,
+                        "mld-listener-query": 130, "mld-listener-report": 131, "mld-listener-done": 132, "mld-listener-reduction": 132,
+                        "nd-router-solicit": 133, "nd-router-advert": 134, "nd-neighbor-solicit": 135, "nd-neighbor-advert": 136, "nd-redirect": 137,
+                        "router-renumbering": 138, "ind-neighbor-solicit": 141, "ind-neighbor-advert": 142, "mld2-listener-report": 143}}
+PROTOCOLLI_ICMP = {"1": "icmp", "58": "ipv6-icmp"}
 # Paesi: "geo saddr != IT,FR" nei file; caricata diventa "ip saddr != @geo4_FR_IT" e la stessa cosa per ip6
 GEO_FILE = re.compile(r"\bgeo (saddr|daddr) (!= ?)?([A-Za-z]{2}(?:,[A-Za-z]{2})*)(?=\s|$)")
 GEO_CARICATA = re.compile(r"\bip6? (saddr|daddr) (!= )?@geo[46]_([A-Z]{2}(?:_[A-Z]{2})*)(?=\s|$)")
@@ -26,6 +35,20 @@ def uguaglia_paesi(testo):
     def scrivi(m):
         return f"geo {m[1]} {'!= ' if m[2] else ''}{','.join(sorted(set(re.split('[,_]', m[3].upper()))))}"
     return GEO_CARICATA.sub(scrivi, GEO_FILE.sub(scrivi, testo))
+
+
+def uguaglia_icmp(testo):
+    """La regola del file e quella mostrata da nft diventano la stessa: protocolli per nome, tipi per numero, coppie in ordine."""
+    def coppie(m):
+        voci = [x.split(" . ") for x in _voci(m[1])]
+        if any(len(x) != 2 or not re.fullmatch(r"\d+|0x[0-9a-f]+", x[1]) for x in voci):
+            return m[0]
+        voci = sorted((PROTOCOLLI_ICMP.get(p, p), int(t, 16 if t.startswith("0x") else 10)) for p, t in voci)
+        return f"meta l4proto . @th,0,8 {{ {', '.join(f'{p} . {t}' for p, t in voci)} }}"
+    testo = re.sub(r"\bmeta l4proto \. @th,0,8 \{([^}]*)\}", coppie, testo)
+    testo = re.sub(r"\bmeta l4proto (?:!= )?(?:\{[^}]*\}|\d+)", lambda m: re.sub(r"\b(?:1|58)\b", lambda p: PROTOCOLLI_ICMP[p[0]], m[0]), testo)
+    return re.sub(r"\b(icmp|icmpv6) type ((?:!= )?(?:\{[^}]*\}|\S+))",
+                  lambda m: f"{m[1]} type " + re.sub(r"[a-z][a-z0-9-]+", lambda x: str(TIPI_ICMP[m[1]].get(x[0], x[0])), m[2]), testo)
 
 
 def separa(zona):
@@ -77,18 +100,21 @@ def leggi(regola):
     if m := prendi(r"\b(accept|drop|reject)\s*$"):
         r["azione"] = m[1]
     r["altro"] = " ".join(re.sub(r"\bcounter\b", " ", testo).split())
-    if r["azione"] and (m := _SERVIZIO.fullmatch(r["altro"])) and not (r["proto"] and (m[2] or m[3] or "l4proto" in r["altro"])):
+    icmp = uguaglia_icmp(r["altro"])
+    if r["azione"] and (m := _SERVIZIO.fullmatch(icmp)) and not (r["proto"] and (m[2] or m[3] or "l4proto" in icmp)):
         porte = re.findall(r"th ([sd])port (\{[^}]*\}|\S+)", m[5] or "")
         if len({lato for lato, _ in porte}) == len(porte):
             r["altro"] = ""
             r["famiglia"] = r["famiglia"] or m[1] or ("4" if m[2] else "6" if m[3] else "")
-            r["proto"] = r["proto"] or ("PING" if m[2] or m[3] else (m[4] or "tcp+udp").upper() if m[5] is not None else "")
+            r["proto"] = r["proto"] or ("PING" if m[2] or m[3] or m[6] else (m[4] or "tcp+udp").upper() if m[5] is not None else "")
             for lato, x in porte:
                 r["sorgente" if lato == "s" else "porta"] = "" if x == "1-65535" else x
-    elif re.search(r"(^|\s)(ip6|icmpv6)\s", r["altro"]):
-        r["famiglia"] = "6"
-    elif re.search(r"(^|\s)(ip|icmp)\s", r["altro"]):
-        r["famiglia"] = "4"
+    else:
+        una = re.sub(r"\bmeta l4proto (?:\. @th,0,8 )?(?:!= )?\{[^}]*\}", "", icmp) + " "       # un insieme può averle tutte e due
+        if re.search(r"(^|\s)(ip6|icmpv6|ipv6-icmp)\s", una):
+            r["famiglia"] = "6"
+        elif re.search(r"(^|\s)(ip|icmp)\s", una):
+            r["famiglia"] = "4"
     return r
 
 
@@ -160,9 +186,9 @@ def _porta_scritta(x):
     return "-".join(map(str, limiti))
 
 
-def da_scrivere(f, zona):
+def da_scrivere(f, zona, icmp=False):
     """Dal modulo alle regole: [(campi, parole per firewallo-ctl)]. Di solito una. Due, IPv4 e poi IPv6, se ci sono indirizzi
-    di tutti e due i tipi o se è un ping per tutti e due: per nft sono due regole."""
+    di tutti e due i tipi. icmp: questo Firewallo ha il comando icmp. Senza, anche un ping per tutti e due sono due regole."""
     da, a, scelta, proto = per_famiglia(f["da"]), per_famiglia(f["a"]), f["famiglia"] if f["famiglia"] in ("4", "6") else "", f["proto"]
     trovate = set(da) | set(a)
     if da and a and set(da) != set(a):
@@ -173,27 +199,27 @@ def da_scrivere(f, zona):
         raise ErroreModulo(N("Le porte ci sono solo con TCP e UDP: toglile o cambia protocollo."))
     paesi_scelti = f["da"].startswith("geo:") or f["a"].startswith("geo:")
     fuori = []
-    for v in sorted(trovate) or ([scelta] if scelta else ["4", "6"] if proto == "ping" else [""]):
+    for v in sorted(trovate) or ([scelta] if scelta else ["4", "6"] if proto == "ping" and not icmp else [""]):
         c = {**f, "famiglia": "" if trovate else v, "da": da[v] if da else f["da"], "a": a[v] if a else f["a"]}
         if v == "6":
             c["linea"] = c["solo"] = ""                # SD-WAN è solo IPv4
         scritti = dict(c)
-        if v and not trovate and (proto != "ping" or paesi_scelti):
+        if v and not trovate and (proto != "ping" or icmp or paesi_scelti):
             # Senza un indirizzo la versione si dice con "tutto IPv4" o "tutto IPv6" dalla parte libera
             libero = next((k for k in ("da", "a") if not c[k]), None)
             if not libero:
                 raise ErroreModulo(N("Con i paesi da tutte e due le parti la regola vale per IPv4 e IPv6 insieme, e non per il ping."))
             scritti[libero] = next(x for x, fam in OVUNQUE.items() if fam == v)
-        fuori.append((c, _parole(scritti, zona, v)))
+        fuori.append((c, _parole(scritti, zona, v, icmp)))
     return fuori
 
 
-def _parole(f, zona, famiglia):
+def _parole(f, zona, famiglia, icmp):
     azione = f["azione"] if f["azione"] in AZIONI else "accept"
     scelte = (["ips", f["ips"]] if f["ips"] else []) + (["sdwan", f["linea"]] + (["only"] if f["solo"] else []) if f["linea"] and sceglie_linea(zona) else [])
     scelte = scelte if azione == "accept" else []
-    if f["proto"] in ("tcp", "udp"):
-        parole = [f["proto"], f["porta"] or "any"]
+    if f["proto"] in ("tcp", "udp") or (f["proto"] == "ping" and icmp):
+        parole = ["icmp", "ping"] if f["proto"] == "ping" else [f["proto"], f["porta"] or "any"]
         for parola, campo in (("from", "da"), ("to", "a"), ("sport", "sorgente"), ("comment", "nome")):
             parole += [parola, f[campo]] if f[campo] else []
         return parole + (["log"] if f["log"] else []) + scelte + [azione]
@@ -440,6 +466,24 @@ DOS = {"syn": ("SYN flood", N("Richieste di connessione TCP"), (50, 100), (500, 
        "ip": ("IP flood", N("Tutto il traffico insieme"), (10000, 20000), (100000, 200000))}
 
 
+# ---------- ping e ICMP ----------
+# Nome e spiegazione di ogni tipo di "firewallo-ctl icmp"
+MESSAGGI_ICMP = {
+    "ping": ("Ping", N("Chiede a una macchina se è accesa e raggiungibile.")),
+    "unreachable": (N("Destinazione non raggiungibile"), N("Avvisa che una macchina o una porta non risponde. Se lo blocchi, chi si collega aspetta invece di saperlo subito.")),
+    "time-exceeded": (N("Tempo scaduto"), N("Serve a traceroute. Se lo blocchi, il percorso non si vede più.")),
+    "parameter-problem": (N("Pacchetto sbagliato"), N("Avvisa che un pacchetto è scritto male. Di solito si lascia passare.")),
+    "redirect": (N("Cambio di strada"), N("Dice a una macchina di usare un altro router. Di solito non serve, e si può usare per deviare il traffico.")),
+    "timestamp": (N("Richiesta dell'ora"), N("Chiede l'ora a una macchina, solo in IPv4. Di solito non serve.")),
+    "other": (N("Tutti gli altri"), N("I tipi rari. Quelli indispensabili a IPv6 e alla dimensione dei pacchetti passano sempre e qui non ci sono."))}
+SCELTE_ICMP = {"on": N("Passa sempre"), "off": N("Bloccato sempre"), "rules": N("Decidono le regole")}
+
+
+def tabella_icmp(dati, tipo):
+    """Da "icmp": {(da, a): {"value", "default", "fixed"}} per un tipo di messaggio."""
+    return {separa(z["zone"]): z["types"][tipo] for z in dati["zones"] if tipo in z["types"]}
+
+
 def limiti_dos(dati):
     """Le righe della tabella: per ogni tipo i due limiti, per origine e per destinazione, con cosa proporre se sono spenti."""
     ci_sono = {(x["type"], x["by"]): x for x in dati["limits"]}
@@ -650,7 +694,7 @@ def _voci(x):
 
 def firma(r):
     """Quello che la regola fa, uguale per la riga del file e per come la mostra nft."""
-    altro = re.sub(r"\{([^}]*)\}", lambda m: "{" + ",".join(sorted(_voci(m[1]))) + "}", r["altro"].replace('"', ""))
+    altro = re.sub(r"\{([^}]*)\}", lambda m: "{" + ",".join(sorted(_voci(m[1]))) + "}", uguaglia_icmp(r["altro"]).replace('"', ""))
     altro = re.sub(r"\breject with icmpx?(?: type)? port-unreachable", "reject", altro)
     return (*(tuple(sorted(map(_rete, _voci(r[k])))) for k in ("da", "a")), r["famiglia"], r["proto"],
             *(tuple(sorted(_porta(v, r["proto"]) for v in _voci(r[k]))) for k in ("sorgente", "porta")),

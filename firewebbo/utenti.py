@@ -27,11 +27,11 @@ LIVELLO = {r: i for i, r in enumerate(RUOLI)}
 
 CONTINUE = {"traffico_live", "strumento_leggi"}      # le pagine le ripetono da sole: non sono attività di chi guarda
 SENZA_ACCESSO = {"static", "entra", "entra_codice", "cambia_lingua", "blueview_ritorno"}
-LETTURA = {"panoramica", "account", "esci", "sessione_chiudi", "attive", "blueview", "dos", "dpi", "firewall_collegati", "geo", "ips", "log", "secondo", "secondo_azione",
+LETTURA = {"panoramica", "account", "esci", "sessione_chiudi", "attive", "blueview", "dos", "dpi", "firewall_collegati", "geo", "icmp", "ips", "log", "secondo", "secondo_azione",
            "nat", "nat_traffico", "registro", "regole_inizio", "regole_zona", "regola_traffico", "rete", "rotte", "sdwan", "traffico_live",
            "versioni", "versione"}
 OPERATORE = {"applica", "conferma", "annulla", "salva", "aggiungi", "regola_libera", "regola_nuova", "regola_modifica", "porte", "sposta", "togli",
-             "nat_modifica", "nat_nuova", "nat_pubblica", "nat_sposta", "nat_togli", "nat_uscita", "dos_salva", "dpi_azione", "geo_azione",
+             "nat_modifica", "nat_nuova", "nat_pubblica", "nat_sposta", "nat_togli", "nat_uscita", "dos_salva", "icmp_salva", "dpi_azione", "geo_azione",
              "ips_azione", "rotta_aggiungi", "rotta_togli", "sdwan_interruttore", "sdwan_salva", "sdwan_azione", "sdwan_modifica", "sdwan_nuova",
              "strumenti_pagina", "strumento_avvia", "strumento_leggi", "strumento_ferma",
              "siti_salva", "siti_azione", "siti_modifica", "siti_nuova", "versione_salva", "blueview_blocca", "traffico_regola"}

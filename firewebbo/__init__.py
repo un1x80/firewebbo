@@ -333,14 +333,15 @@ def crea_app(cartella=None):
             return redirect(url_for("regole_zona", zona=dove[7:]))
         if dove == "regole":
             return redirect(url_for("regole_inizio"))
-        return redirect(url_for(dove if dove in ("nat", "dpi", "dos", "ips", "rete", "rotte", "sdwan") else "panoramica"))
+        return redirect(url_for(dove if dove in ("nat", "dpi", "dos", "icmp", "ips", "rete", "rotte", "sdwan") else "panoramica"))
 
     def cambia(azione, dettaglio, *comando, fatto=None, attesa=45):
         """Come agisci, per i comandi che scrivono nei file: la modifica va poi applicata."""
         risposta = agisci(azione, dettaglio, *comando, attesa=attesa)
         if risposta:
             db.scrivi("UPDATE firewall SET da_applicare=1 WHERE id=?", attuale()["id"])
-            flash(fatto or "Modifica scritta. Non è ancora attiva: premi Applica.", "bene")
+            if fatto is not False:                     # False: lo dice il comando dopo
+                flash(fatto or "Modifica scritta. Non è ancora attiva: premi Applica.", "bene")
         return risposta
 
     def campi(*nomi):
@@ -355,7 +356,8 @@ def crea_app(cartella=None):
 
     GEO = {"geo": ["geo"], "paesi": ["geo", "countries"]}
     # Per scegliere IPS e linea dentro la regola: se questi JSON non hanno "rules" quel Firewallo non lo sa ancora fare
-    SCELTE_REGOLA = {**GEO, "ips": ["ips"], "sdwan": ["sdwan"], "profili": ["sdwan", "profile"]}
+    SCELTE_REGOLA = {**GEO, "ips": ["ips"], "sdwan": ["sdwan"], "profili": ["sdwan", "profile"],
+                     "icmp": ["icmp", "wan2fw"]}
 
     def con_paesi(f, *lati):
         """Se per un lato si sono scelti dei paesi vanno al posto dell'indirizzo: geo:IT,FR oppure geo:!IT."""
@@ -500,7 +502,10 @@ def crea_app(cartella=None):
         if not con_paesi(f, "da", "a"):
             return riapri_regola(zona, f)
         try:
-            righe = regole.da_scrivere(f, zona)
+            righe = regole.da_scrivere(f, zona, f["proto"] == "ping" and ha_icmp())
+        except ErroreFirewall as e:
+            flash(str(e), "male")
+            return riapri_regola(zona, f)
         except regole.ErroreModulo as e:
             flash(e.args[0], "male", **e.valori)
             return riapri_regola(zona, f)
@@ -521,6 +526,15 @@ def crea_app(cartella=None):
                 agisci("Regola spostata", f"{zona}: {nuova} → {fatta + 1}", "move", zona, nuova, fatta + 1)
         return redirect(url_for("regole_inizio", _anchor=f"r-{zona}-{fatta}"))
 
+    def ha_icmp():
+        """Questo Firewallo sa scrivere le regole per il ping, una per IPv4 e IPv6?"""
+        try:
+            return bool(collega(attuale()).esegui("icmp", "wan2fw"))
+        except ErroreFirewall as e:
+            if "unknown command" in str(e):
+                return False
+            raise
+
     def riapri_regola(zona, f):
         session["modulo"] = f  # non si riscrive tutto da capo
         if f["n"]:
@@ -537,6 +551,10 @@ def crea_app(cartella=None):
             fatto = cambia("Regola modificata", f"{zona} {n}: {' '.join(parole)}", "edit", zona, n, *parole, fatto=detto)
         else:
             fatto = cambia("Regola aggiunta", f"{zona}: {' '.join(parole)}", "add", zona, *parole, fatto=detto)
+        if fatto and fatto.get("note") and not g.get("nota_icmp"):
+            g.nota_icmp = True                         # una volta, anche se le regole sono due
+            flash("Per ora questa regola sul ping non conta: da {da} a {a} il ping non è deciso dalle regole. Per cambiarlo, in Ping e ICMP scegli «Decidono le regole».",
+                  "medio", **dict(zip(("da", "a"), (regole.NOMI[z] for z in regole.separa(zona)))))
         if fatto and not f["n"] and request.form.get("cima") and str(fatto.get("n", "1")).isdigit() and int(fatto["n"]) > 1:
             # in cima alla catena: nft usa la prima regola che corrisponde (blocchi proposti da BlueView)
             if agisci("Regola spostata in cima", f"{zona}: {fatto['n']} → 1", "move", zona, int(fatto["n"]), 1):
@@ -954,6 +972,45 @@ def crea_app(cartella=None):
         elif not cambia("Protezione DoS cambiata", " ".join(nuovi), "dos", "set", *nuovi):
             session["modulo"] = f
         return redirect(url_for("dos"))
+
+    # ---------- ping e ICMP ----------
+    @app.get("/icmp")
+    @serve_firewall
+    def icmp():
+        tipo = request.args.get("tipo", "ping")
+        if tipo not in regole.MESSAGGI_ICMP:
+            abort(404)
+        d = leggi({"icmp": ["icmp"]})
+        return render_template("icmp.html", pagina="icmp", d=d, tipo=tipo, MESSAGGI=regole.MESSAGGI_ICMP, SCELTE=regole.SCELTE_ICMP,
+                               zone=regole.tabella_icmp(d["icmp"], tipo) if d["icmp"] else {})
+
+    @app.post("/icmp")
+    @serve_firewall
+    def icmp_salva():
+        tipo = request.form.get("tipo")
+        if tipo not in regole.MESSAGGI_ICMP:
+            abort(400)
+        dove = redirect(url_for("icmp", tipo=tipo))
+        try:
+            ora = regole.tabella_icmp(collega(attuale()).esegui("icmp"), tipo)
+        except ErroreFirewall as e:
+            flash(str(e), "male")
+            return dove
+        nuovi = {}                                     # valore -> zone: un comando per valore
+        for (da, a), x in ora.items():
+            v = request.form.get(f"{da}2{a}", x["value"])
+            if v not in regole.SCELTE_ICMP:
+                abort(400)
+            # Solo quello che è stato cambiato in questa pagina: il resto può averlo cambiato qualcun altro intanto
+            if not x["fixed"] and v not in (x["value"], request.form.get(f"prima-{da}2{a}")):
+                nuovi.setdefault("default" if v == x["default"] else v, []).append(f"{da}2{a}")
+        if not nuovi:
+            flash("Niente da cambiare.", "bene")
+        for valore, zone in nuovi.items():
+            if not cambia("Ping e ICMP cambiati", f"{tipo} {valore}: {', '.join(zone)}", "icmp", "set", ",".join(zone), tipo, valore,
+                          fatto=None if valore == list(nuovi)[-1] else False):
+                break
+        return dove
 
     # ---------- IPS ----------
     @app.get("/ips")
