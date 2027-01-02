@@ -348,6 +348,16 @@ def leggi_nat(regola):
 
 # ---------- firewallo.conf ----------
 ZONE_CONF = {"LANIF": "lan", "WANIF": "wan", "DMZIF": "dmz", "VPNIF": "vpns"}
+
+
+def conta_wan(dati):
+    """Da "conf": le interfacce della WAN da sommare per il traffico di internet. Una ppp (PPPoE) o una VLAN passa dentro un'altra scheda:
+    se anche quella è nella WAN i suoi byte ci sono già. Quale porta la ppp non è scritto: se c'è una scheda senza zona si pensa a quella."""
+    wan = dati["conf"].get("WANIF", "").split()
+    in_zona = {i for k in ZONE_CONF for i in dati["conf"].get(k, "").split()}
+    libere = [i["name"] for i in dati.get("interfaces", []) if i["name"] not in in_zona and re.match(r"(eth|en|wl|usb|bond)", i["name"]) and i["state"] != "DOWN"]
+    schede = [i for i in wan if not i.startswith("ppp")]
+    return [i for i in wan if not (i.startswith("ppp") and schede and not libere) and not ("." in i and i.rsplit(".", 1)[0] in wan)]
 CAMPI_CONF = ("LANRANGE", "DMZRANGE", "DNS1", "DNS2", "DNS3", "DNS4", "IPV6", "DEBUG", "LANG")
 
 

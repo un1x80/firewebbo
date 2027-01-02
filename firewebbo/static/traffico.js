@@ -1,14 +1,10 @@
 // Centro di controllo: traffico in diretta delle interfacce. I contatori li legge il server da node_exporter; qui la differenza
 // tra due letture diventa bit al secondo. Si ferma quando la pagina non si vede.
 const live = document.querySelector("#traffico"), OGNI = 2000, FINESTRA = 300;           // ms tra le letture, secondi nel grafico
-const lingua = document.documentElement.lang, storia = new Map(), righeLive = new Map();
+const storia = new Map(), righeLive = new Map();
 document.querySelectorAll("tr[data-interfaccia]").forEach((r) => righeLive.set(r.dataset.interfaccia, r));
 let prima = null, scelta = "", puntato = null, ultimo = 0;
 
-const bit = (n) => {
-  const [d, u] = n >= 1e9 ? [1e9, "Gb/s"] : n >= 1e6 ? [1e6, "Mb/s"] : n >= 1e3 ? [1e3, "kb/s"] : [1, "b/s"];
-  return new Intl.NumberFormat(lingua, { maximumFractionDigits: n / d < 10 && d > 1 ? 1 : 0 }).format(n / d) + " " + u;
-};
 const svg = (nome, attributi, testo) => {
   const e = document.createElementNS("http://www.w3.org/2000/svg", nome);
   for (const [k, v] of Object.entries(attributi)) e.setAttribute(k, v);

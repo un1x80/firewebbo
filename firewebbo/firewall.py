@@ -112,24 +112,63 @@ class Firewall:
 PORTA_CONTATORI = 9100                   # node_exporter, lo stesso che legge BlueView
 
 
-def contatori(host):
-    """Byte entrati e usciti da ogni interfaccia dall'accensione, letti da node_exporter: {nome: [entrati, usciti]}, e quando.
-    Non passa da SSH: si legge ogni due secondi, e un accesso ogni volta riempirebbe i log del firewall."""
+def _metriche(host, *gruppi):
+    """Il testo di node_exporter, solo per i gruppi chiesti, e quando è stato letto.
+    Non passa da SSH: si legge ogni pochi secondi, e un accesso ogni volta riempirebbe i log del firewall."""
     c = http.client.HTTPConnection(host, PORTA_CONTATORI, timeout=3)
     try:
-        c.request("GET", "/metrics?collect%5B%5D=netdev")
+        c.request("GET", "/metrics?" + "&".join(f"collect%5B%5D={x}" for x in gruppi))
         r = c.getresponse()
-        testo, quando = r.read(2_000_000).decode("utf-8", "replace"), time.time()
+        testo = r.read(2_000_000)
+        if r.status == 400:                    # un gruppo è stato spento: si prende tutto quello che c'è
+            c.close()
+            c.request("GET", "/metrics")
+            r = c.getresponse()
+            testo = r.read(2_000_000)
     except (OSError, http.client.HTTPException) as e:
         raise NonRaggiungibile(str(e)) from None
     finally:
         c.close()
+    if r.status != 200:
+        raise NonRaggiungibile("node_exporter")
+    return testo.decode("utf-8", "replace"), time.time()
+
+
+def _interfacce(testo):
     trovati = {}
     for verso, nome, n in re.findall(r'^node_network_(receive|transmit)_bytes_total\{device="([^"]+)"\} (\S+)$', testo, re.M):
         trovati.setdefault(nome, [0, 0])[verso == "transmit"] = float(n)
-    if r.status != 200 or not trovati:
+    return trovati
+
+
+def contatori(host):
+    """Byte entrati e usciti da ogni interfaccia dall'accensione: {nome: [entrati, usciti]}, e quando."""
+    testo, quando = _metriche(host, "netdev")
+    trovati = _interfacce(testo)
+    if not trovati:
         raise NonRaggiungibile("node_exporter")
     return trovati, quando
+
+
+def misure(host):
+    """Come sta la macchina: percentuali di RAM e disco, secondi dall'accensione, connessioni aperte; CPU e interfacce sono contatori,
+    chi legge fa la differenza tra due volte. Quello che node_exporter non dice è None."""
+    testo, quando = _metriche(host, "cpu", "meminfo", "filesystem", "stat", "conntrack", "netdev", "time")
+
+    def valori(nome, etichette=""):
+        return [float(v) for v in re.findall(rf"^node_{nome}(?:\{{[^}}\n]*{etichette}[^}}\n]*\}})? ([0-9.eE+-]+)$", testo, re.M)]
+
+    def usato(libero, tutto):
+        return round(100 * (1 - max(libero) / max(tutto)), 1) if libero and tutto and max(tutto) else None
+    interfacce, cpu, acceso = _interfacce(testo), valori("cpu_seconds_total"), valori("boot_time_seconds")
+    if not interfacce and not cpu:
+        raise NonRaggiungibile("node_exporter")
+    aperte = valori("nf_conntrack_entries")
+    return {"t": quando, "cpu": [sum(valori("cpu_seconds_total", 'mode="idle"')), sum(cpu)] if cpu else None,
+            "ram": usato(valori("memory_MemAvailable_bytes"), valori("memory_MemTotal_bytes")),
+            "disco": usato(valori("filesystem_avail_bytes", 'mountpoint="/"'), valori("filesystem_size_bytes", 'mountpoint="/"')),
+            "acceso": max(0, int((valori("time_seconds") or [quando])[0] - acceso[0])) if acceso else None,
+            "connessioni": int(aperte[0]) if aperte else None, "interfacce": interfacce}
 
 
 def mio_indirizzo(host):

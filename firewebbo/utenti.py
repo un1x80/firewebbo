@@ -25,10 +25,10 @@ COSA_PUO = {"lettura": N("Vede tutto, tranne file e backup. Non cambia niente.")
 ALCUNI = "alcuni"                     # nella colonna ruolo di utenti: da solo non dà nessun permesso
 LIVELLO = {r: i for i, r in enumerate(RUOLI)}
 
-CONTINUE = {"traffico_live", "strumento_leggi"}      # le pagine le ripetono da sole: non sono attività di chi guarda
+CONTINUE = {"traffico_live", "misure_live", "strumento_leggi"}      # le pagine le ripetono da sole: non sono attività di chi guarda
 SENZA_ACCESSO = {"static", "entra", "entra_codice", "cambia_lingua", "blueview_ritorno"}
 LETTURA = {"panoramica", "account", "esci", "sessione_chiudi", "attive", "blueview", "dos", "dpi", "firewall_collegati", "geo", "ips", "log", "secondo", "secondo_azione",
-           "nat", "nat_traffico", "registro", "regole_inizio", "regole_zona", "regola_traffico", "rete", "rotte", "sdwan", "traffico_live",
+           "nat", "nat_traffico", "registro", "regole_inizio", "regole_zona", "regola_traffico", "rete", "rotte", "sdwan", "traffico_live", "misure_live",
            "versioni", "versione"}
 OPERATORE = {"applica", "conferma", "annulla", "salva", "aggiungi", "regola_libera", "regola_nuova", "regola_modifica", "porte", "sposta", "togli",
              "nat_modifica", "nat_nuova", "nat_pubblica", "nat_sposta", "nat_togli", "nat_uscita", "dos_salva", "dpi_azione", "geo_azione",
@@ -41,7 +41,7 @@ AMMINISTRATORE = {"backup", "backup_scarica", "backup_ripristina", "versione_rip
 # Non sono di un firewall solo: servono amministratori di tutto
 DI_TUTTO = {"firewall_aggiungi", "firewall_azione", "utenti", "utente_crea", "utente_azione", "fattore_obbligo"}
 # Il firewall è il numero nell'indirizzo, non quello scelto
-NELL_INDIRIZZO = {"traffico_live", "strumento_avvia", "strumento_leggi", "strumento_ferma", "firewall_azione"}
+NELL_INDIRIZZO = {"traffico_live", "misure_live", "strumento_avvia", "strumento_leggi", "strumento_ferma", "firewall_azione"}
 
 FERMO, MASSIMO = 3600, 12 * 3600      # secondi: un accesso si chiude dopo un'ora senza fare niente, e comunque dopo dodici
 NOME = re.compile(r"[\w.@-]{1,40}")

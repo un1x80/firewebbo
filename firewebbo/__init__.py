@@ -394,6 +394,30 @@ def crea_app(cartella=None):
             return jsonify(ok=False)
         return jsonify(ok=True, t=quando, interfacce=interfacce)
 
+    zona_wan = {}                                      # firewall -> (fino a quando vale, interfacce della WAN)
+
+    def interfacce_wan(fw):
+        """Lette via SSH una volta al minuto: le zone cambiano di rado, le misure si chiedono ogni 5 secondi."""
+        dove, ora = (fw["id"], fw["host"], fw["porta"]), time.monotonic()
+        if dove not in zona_wan or zona_wan[dove][0] < ora:
+            try:
+                nomi = regole.conta_wan(collega(fw).esegui("conf"))
+            except ErroreFirewall:
+                nomi = zona_wan.get(dove, (0, []))[1]
+            zona_wan[dove] = (ora + 60, nomi)
+        return zona_wan[dove][1]
+
+    @app.get("/misure/<int:numero>")
+    def misure_live(numero):
+        """I numeri in alto: traffico della WAN, CPU, RAM, disco, da quanto è acceso, connessioni aperte."""
+        fw = il_firewall(numero)
+        try:
+            m = firewall.misure(fw["host"])
+        except NonRaggiungibile:
+            return jsonify(ok=False)
+        tutte = m.pop("interfacce")
+        return jsonify(ok=True, **m, wan={n: tutte[n] for n in interfacce_wan(fw) if n in tutte})
+
     @app.get("/traffico/regola")
     @serve_firewall
     def traffico_regola():

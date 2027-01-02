@@ -164,7 +164,7 @@ From now on you choose the firewall from the menu with its name, at the top righ
 
 ## 5. Live traffic
 
-In the **Control center** every interface can show how much traffic goes in and out right now. It needs `prometheus-node-exporter` on the firewall, the same
+At the top of every page about a firewall you see WAN traffic, CPU, RAM, disk, uptime and open connections. In the **Control center** every interface can show how much traffic goes in and out right now. It needs `prometheus-node-exporter` on the firewall, the same
 one BlueView uses: if you followed its guide it is already there, and only the rule is missing.
 
 1. In the Control center open **Want to see live traffic here?**. If the program is missing, copy the commands and paste them on the firewall.

@@ -2215,6 +2215,70 @@ class Pagine(unittest.TestCase):
             with self.app.app_context():
                 db.scrivi("DELETE FROM firewall WHERE id=?", n)
 
+    def test_traffico_wan_contato_una_volta(self):
+        def conta(wan, *schede, **altre):
+            return regole.conta_wan({"conf": {"WANIF": wan, **altre}, "interfaces": [{"name": n, "state": s, "addresses": []} for n, s in schede]})
+        su = [(n, "UP") for n in ("ens18", "ens19", "ens22")] + [("lo", "UNKNOWN"), ("ppp0", "UNKNOWN"), ("docker0", "UP")]
+        self.assertEqual(conta("ens19 ens22 ppp0", *su, LANIF="ens18"), ["ens19", "ens22"])            # la ppp passa in una delle due
+        self.assertEqual(conta("ens19 ppp0", *su, LANIF="ens18"), ["ens19", "ppp0"])                   # passa nella ens22, che non ha zona
+        self.assertEqual(conta("ppp0", *su, LANIF="ens18 ens19 ens22"), ["ppp0"])
+        self.assertEqual(conta("ens19 ens19.100 ens22.7", *su, LANIF="ens18"), ["ens19", "ens22.7"])
+        self.assertEqual(conta(""), [])
+
+    def test_misure_in_alto(self):
+        """I numeri in alto: cosa si ricava da node_exporter, e che le interfacce della WAN si chiedono una volta al minuto."""
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        pieno = ('node_cpu_seconds_total{cpu="0",mode="idle"} 90\nnode_cpu_seconds_total{cpu="0",mode="user"} 10\nnode_cpu_seconds_total{cpu="1",mode="idle"} 1.0e+02\n'
+                 'node_memory_MemTotal_bytes 2e+09\nnode_memory_MemAvailable_bytes 5e+08\nnode_boot_time_seconds 1000\nnode_time_seconds 4600.5\nnode_nf_conntrack_entries 71\n'
+                 'node_filesystem_size_bytes{device="/dev/sda1",mountpoint="/"} 100\nnode_filesystem_avail_bytes{device="/dev/sda1",mountpoint="/"} 72\n'
+                 'node_filesystem_size_bytes{device="/dev/sdb",mountpoint="/boot"} 900\n'
+                 'node_network_receive_bytes_total{device="ens18"} 5\nnode_network_transmit_bytes_total{device="ens18"} 6\n'
+                 'node_network_receive_bytes_total{device="ens19"} 7\nnode_network_transmit_bytes_total{device="ens19"} 8\n')
+
+        class Finto(BaseHTTPRequestHandler):
+            testo, spento = pieno, False                   # spento: un gruppo disattivato, che chiesto per nome dà 400
+
+            def do_GET(self):
+                self.send_response(400 if self.spento and "collect" in self.path else 200)
+                self.end_headers()
+                self.wfile.write(self.testo.encode())
+
+            def log_message(self, *_):
+                pass
+        with self.app.app_context():
+            n = db.scrivi("INSERT INTO firewall (nome, host) VALUES ('Misure', '127.0.0.1')")
+        chiesti = []
+
+        def esegui(fw, *c, **k):
+            chiesti.append(c)
+            return {"ok": True, "conf": {"WANIF": "ens19 ppp0"}}
+        s = HTTPServer(("127.0.0.1", 0), Finto)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        try:
+            with mock.patch("firewebbo.firewall.PORTA_CONTATORI", s.server_port), mock.patch.object(Firewall, "esegui", esegui):
+                r = self.c.get(f"/misure/{n}")
+                self.assertIsNone(r.headers.get("Set-Cookie"))                                   # non allunga l'accesso
+                atteso = {"ok": True, "cpu": [190.0, 200.0], "ram": 75.0, "disco": 28.0, "acceso": 3600, "connessioni": 71, "wan": {"ens19": [7.0, 8.0]}}
+                self.assertEqual({k: v for k, v in r.json.items() if k != "t"}, atteso)
+                Finto.spento = True
+                self.assertEqual({k: v for k, v in self.c.get(f"/misure/{n}").json.items() if k != "t"}, atteso)
+                self.assertEqual(chiesti, [("conf",)])
+                Finto.testo = 'node_network_receive_bytes_total{device="ens19"} 7\nnode_network_transmit_bytes_total{device="ens19"} 8\n'
+                r = self.c.get(f"/misure/{n}").json
+                self.assertEqual([r[k] for k in ("ok", "cpu", "ram", "disco", "acceso", "connessioni")], [True] + [None] * 5)
+                Finto.testo = "un altro programma"
+                self.assertEqual(self.c.get(f"/misure/{n}").json, {"ok": False})
+                s.shutdown(); s.server_close()
+                self.assertEqual(self.c.get(f"/misure/{n}").json, {"ok": False})                # spento
+            self.assertEqual(self.c.get("/misure/999").status_code, 404)
+            self.assertEqual(self.app.test_client().get(f"/misure/{n}").status_code, 302)       # senza accesso
+        finally:
+            with self.app.app_context():
+                db.scrivi("DELETE FROM firewall WHERE id=?", n)
+        self.assertIn('id="misure"', self.pagina("/regole"))
+        self.assertNotIn('id="misure"', self.pagina("/utenti"))                                 # non riguarda un firewall
+
     def test_blueview_con_il_consenso(self):
         from urllib.parse import parse_qs, urlsplit
 

@@ -163,7 +163,7 @@ Da adesso scegli il firewall dal menù con il suo nome, in alto a destra. Tutte 
 
 ## 5. Il traffico in diretta
 
-Nel **Centro di controllo** ogni interfaccia può mostrare quanto traffico entra ed esce adesso. Serve `prometheus-node-exporter` sul firewall, lo stesso
+In alto, in ogni pagina che riguarda un firewall, si vedono traffico della WAN, CPU, RAM, disco, da quanto è acceso e connessioni aperte. Nel **Centro di controllo** ogni interfaccia può mostrare quanto traffico entra ed esce adesso. Serve `prometheus-node-exporter` sul firewall, lo stesso
 che usa BlueView: se hai già seguito la sua guida c'è già, e manca solo la regola.
 
 1. Nel Centro di controllo apri **Vuoi vedere qui il traffico in diretta?**. Se il programma manca, copia i comandi e incollali sul firewall.

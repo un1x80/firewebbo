@@ -6,7 +6,7 @@ Si collega in SSH ed esegue `firewallo-ctl`.
 **Sul firewall serve:**
 
 - Firewallo 27.1 o successivo;
-- `prometheus-node-exporter`, per il traffico in diretta delle interfacce nel Centro di controllo (porta TCP 9100, aperta solo al computer
+- `prometheus-node-exporter`, per i numeri in alto (traffico della WAN, CPU, RAM, disco, connessioni) e il traffico in diretta delle interfacce (porta TCP 9100, aperta solo al computer
   con Firewebbo). È lo stesso che usa BlueView. Se manca, il Centro di controllo mostra i comandi per installarlo e prepara la regola
   per la porta; il resto di Firewebbo funziona lo stesso.
 

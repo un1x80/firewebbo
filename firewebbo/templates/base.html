@@ -4,11 +4,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block titolo %}Firewebbo{% endblock %} · Firewebbo, Firewallo UI</title>
+  <title>{% block titolo %}Firewebbo{% endblock %}{% if fw %} · {{ fw.nome }}{% endif %} · Firewebbo, Firewallo UI</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='stile.css') }}">
   <link rel="icon" href="{{ url_for('static', filename='icona.svg') }}">
   <script type="application/json" id="testi">{{ TESTI_JS()|tojson }}</script>
   <script src="{{ url_for('static', filename='pagina.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='misure.js') }}" defer></script>
 </head>
 <body{% if not puo({'rete': 'rete_salva', 'firewall': 'firewall_collegati', 'blueview': 'blueview_collega', 'account': 'account'}.get(pagina, 'applica')) %} class="sola-lettura"{% endif %}>
 {% set MENU = (
@@ -35,12 +36,17 @@
 
 <div class="corpo">
   <header class="testata">
-    {% block testata %}<h1>{{ qui.titolo }}</h1>{% endblock %}{% if ruolo == 'lettura' %}<span class="spia medio">{{ _('Sola lettura') }}</span>{% endif %}
     {% if fw %}
-      {% if d is defined %}{% if d.errore %}<span class="spia male">{{ _('Non raggiungibile') }}</span>{% elif d.stato.running %}<span class="spia bene">{{ _('Attivo') }}</span>{% else %}<span class="spia male">{{ _('Fermo: tutto aperto') }}</span>{% endif %}{% endif %}
-      <details class="tendina"><summary class="bottone secondario">{{ icona('firewall') }}{{ fw.nome }}{{ icona('giu') }}</summary><div>
+      {% set colore_fw, detto_fw = ('', '') if d is not defined else ('male', _('Non raggiungibile')) if d.errore else ('bene', _('Attivo')) if d.stato.running else ('male', _('Fermo: tutto aperto')) %}
+      <details class="tendina in-uso {{ colore_fw }}"><summary title="{{ _('Firewall su cui stai lavorando') }}">{{ icona('firewall') }}<span><strong>{{ fw.nome }}</strong><small><span class="mono">{{ fw.host }}</span>{% if detto_fw %} <span class="spia {{ colore_fw }}">{{ detto_fw }}</span>{% endif %}</small></span>{{ icona('giu') }}</summary><div>
         {% for f in firewall_tutti %}<form method="post" action="{{ url_for('firewall_azione', numero=f.id, azione='scegli') }}">{{ csrf_campo() }}<button class="testo">{{ f.nome }}{% if f.id == fw.id %} ({{ _('in uso') }}){% endif %}<small class="mono">{{ f.host }}</small></button></form>{% endfor %}
         <a href="{{ url_for('firewall_collegati') }}">{{ _('Gestisci i firewall') }}</a></div></details>
+    {% endif %}
+    {% block testata %}<h1>{{ qui.titolo }}</h1>{% endblock %}{% if ruolo == 'lettura' %}<span class="spia medio">{{ _('Sola lettura') }}</span>{% endif %}
+    {% if fw and pagina not in ('blueview', 'registro', 'firewall', 'utenti', 'account') %}
+    <section class="misure" id="misure" data-dove="{{ url_for('misure_live', numero=fw.id) }}" aria-label="{{ _('Come sta il firewall') }}">
+      <dl class="numeri-vivi">{% for chiave, nome in (('entra', 'WAN ↓'), ('esce', 'WAN ↑'), ('cpu', 'CPU'), ('ram', 'RAM'), ('disco', _('Disco')), ('acceso', _('Acceso da')), ('connessioni', _('Connessioni'))) %}<div{% if chiave == 'connessioni' %} title="{{ _('Connessioni aperte') }}"{% endif %}><dd data-misura="{{ chiave }}">—</dd><dt>{{ nome }}</dt></div>{% endfor %}</dl>
+      <p class="nota spiega" hidden>{{ _('Traffico, CPU e memoria non si vedono: node_exporter non risponde.') }} <a href="{{ url_for('panoramica') }}#senza-traffico">{{ _('Come attivarlo') }}</a></p></section>
     {% endif %}
     <details class="tendina"><summary class="bottone secondario">{{ icona('account') }}{{ utente.nome }}{{ icona('giu') }}</summary><div>
       <a href="{{ url_for('account') }}">{{ _('Password e accessi') }}</a>{% if LINGUE|length > 1 %}<form method="post" action="{{ url_for('cambia_lingua') }}">{{ csrf_campo() }}{% for sigla, nome in LINGUE.items() if sigla != LINGUA() %}<button class="testo" name="lingua" value="{{ sigla }}" lang="{{ sigla }}" data-attesa="">{{ nome }}</button>{% endfor %}</form>{% endif %}<form method="post" action="{{ url_for('esci') }}">{{ csrf_campo() }}<button class="testo">{{ _('Esci') }}</button></form></div></details>
