@@ -207,7 +207,6 @@ Nell'elenco delle regole la colonna **Traffico** dice quante connessioni ha acce
 | Strumenti | ping, traceroute, MTR, prova di velocità, DNS, prova di una porta, in IPv4 o IPv6, lanciati **dal firewall** |
 | BlueView | la dashboard di BlueView per il firewall scelto (punto 7) |
 | Regole e NAT | regole per IPv4, IPv6 o tutti e due, porte pubblicate, regole per paese (GeoIP) |
-| Ping e ICMP (in Regole e NAT) | chi può fare ping e quali messaggi ICMP passano, per ogni zona, in IPv4 e IPv6. Da WAN a Firewall, «Bloccato sempre» fa sì che il firewall non risponda ai ping da internet |
 | Protezione DoS, IPS, Blocco siti e app | limiti contro i flood, attacchi riconosciuti da Suricata, siti e servizi da bloccare |
 | Rete | interfacce e zone, rotte statiche, SD-WAN |
 | File | i file di configurazione di Firewallo |

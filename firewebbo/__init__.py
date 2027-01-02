@@ -333,7 +333,7 @@ def crea_app(cartella=None):
             return redirect(url_for("regole_zona", zona=dove[7:]))
         if dove == "regole":
             return redirect(url_for("regole_inizio"))
-        return redirect(url_for(dove if dove in ("nat", "dpi", "dos", "icmp", "ips", "rete", "rotte", "sdwan") else "panoramica"))
+        return redirect(url_for(dove if dove in ("nat", "dpi", "dos", "ips", "rete", "rotte", "sdwan") else "panoramica"))
 
     def cambia(azione, dettaglio, *comando, fatto=None, attesa=45):
         """Come agisci, per i comandi che scrivono nei file: la modifica va poi applicata."""
@@ -446,7 +446,7 @@ def crea_app(cartella=None):
                 flash("Questa regola non c'è più.", "male")
             return redirect(url_for("regole_inizio"))
         campi_regola = regole.modulo(r)
-        if campi_regola and campi_regola["messaggio"] not in ("", "ping") and d["stato"] and not d["icmp"]:
+        if campi_regola and campi_regola["messaggio"] not in ("", "ping") and d["stato"] and not (d["icmp"] or d["stato"].get("icmp_rules_first")):
             campi_regola = None                        # quel Firewallo non saprebbe riscriverla
         libera = campi_regola is None or ("testo" in scritto if scritto else request.args.get("come") == "testo")
         da, a = regole.separa(zona)
@@ -532,7 +532,8 @@ def crea_app(cartella=None):
     def ha_icmp():
         """Questo Firewallo sa scrivere le regole per tipo di messaggio ICMP?"""
         try:
-            return bool(collega(attuale()).esegui("icmp", "wan2fw"))
+            fw = collega(attuale())
+            return bool(fw.esegui("status").get("icmp_rules_first") or fw.esegui("icmp", "wan2fw"))
         except ErroreFirewall as e:
             if "unknown command" in str(e):
                 return False
@@ -557,12 +558,8 @@ def crea_app(cartella=None):
         if fatto and fatto.get("note") and not g.get("nota_icmp"):
             g.nota_icmp = True                         # una volta, anche se le regole sono due
             tipo = "ping" if f["messaggio"] == "any" else f["messaggio"]
-            valori = {"cosa": T(regole.MESSAGGI_REGOLA[tipo]), **dict(zip(("da", "a"), (regole.NOMI[z] for z in regole.separa(zona))))}
-            if tipo in ("redirect", "other"):          # di serie sembrano già decisi dalle regole, ma vengono scartati prima
-                flash("Per ora questa regola non conta: da {da} a {a} «{cosa}» viene scartato prima delle regole. Per cambiarlo, sul firewall: {comando}",
-                      "medio", comando=f"firewallo-ctl icmp set {zona} {tipo} rules", **valori)
-            else:
-                flash("Per ora questa regola non conta: da {da} a {a} «{cosa}» non è deciso dalle regole. Per cambiarlo, in Ping e ICMP scegli «Decidono le regole».", "medio", **valori)
+            flash("Questa regola per ora non conta: questo Firewallo decide su «{cosa}» prima delle regole. Aggiornalo, oppure sul firewall scrivi: {comando}",
+                  "medio", cosa=T(regole.MESSAGGI_REGOLA[tipo]), comando=f"firewallo-ctl icmp set {zona} {tipo} rules")
         if fatto and not f["n"] and request.form.get("cima") and str(fatto.get("n", "1")).isdigit() and int(fatto["n"]) > 1:
             # in cima alla catena: nft usa la prima regola che corrisponde (blocchi proposti da BlueView)
             if agisci("Regola spostata in cima", f"{zona}: {fatto['n']} → 1", "move", zona, int(fatto["n"]), 1):
@@ -980,45 +977,6 @@ def crea_app(cartella=None):
         elif not cambia("Protezione DoS cambiata", " ".join(nuovi), "dos", "set", *nuovi):
             session["modulo"] = f
         return redirect(url_for("dos"))
-
-    # ---------- ping e ICMP ----------
-    @app.get("/icmp")
-    @serve_firewall
-    def icmp():
-        tipo = request.args.get("tipo", "ping")
-        if tipo not in regole.MESSAGGI_ICMP:
-            abort(404)
-        d = leggi({"icmp": ["icmp"]})
-        return render_template("icmp.html", pagina="icmp", d=d, tipo=tipo, MESSAGGI=regole.MESSAGGI_ICMP, SCELTE=regole.SCELTE_ICMP,
-                               zone=regole.tabella_icmp(d["icmp"], tipo) if d["icmp"] else {})
-
-    @app.post("/icmp")
-    @serve_firewall
-    def icmp_salva():
-        tipo = request.form.get("tipo")
-        if tipo not in regole.MESSAGGI_ICMP:
-            abort(400)
-        dove = redirect(url_for("icmp", tipo=tipo))
-        try:
-            ora = regole.tabella_icmp(collega(attuale()).esegui("icmp"), tipo)
-        except ErroreFirewall as e:
-            flash(str(e), "male")
-            return dove
-        nuovi = {}                                     # valore -> zone: un comando per valore
-        for (da, a), x in ora.items():
-            v = request.form.get(f"{da}2{a}", x["value"])
-            if v not in regole.SCELTE_ICMP:
-                abort(400)
-            # Solo quello che è stato cambiato in questa pagina: il resto può averlo cambiato qualcun altro intanto
-            if not x["fixed"] and v not in (x["value"], request.form.get(f"prima-{da}2{a}")):
-                nuovi.setdefault("default" if v == x["default"] else v, []).append(f"{da}2{a}")
-        if not nuovi:
-            flash("Niente da cambiare.", "bene")
-        for valore, zone in nuovi.items():
-            if not cambia("Ping e ICMP cambiati", f"{tipo} {valore}: {', '.join(zone)}", "icmp", "set", ",".join(zone), tipo, valore,
-                          fatto=None if valore == list(nuovi)[-1] else False):
-                break
-        return dove
 
     # ---------- IPS ----------
     @app.get("/ips")

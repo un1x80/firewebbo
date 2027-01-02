@@ -1196,7 +1196,7 @@ class Pagine(unittest.TestCase):
         self.assertIn("Regola IPv6 scritta", p)
         self.manda("/regole/aggiungi", **base, proto="tcpudp", porta="8000:8010", sorgente="53", nome="due porte")
         self.manda("/regole/aggiungi", **base, proto="icmp", nome="ping doppio")
-        if "do_icmp" in (self.d / "usr/sbin/firewallo-ctl").read_text():
+        if "icmp_rule " in (self.d / "usr/sbin/firewallo-ctl").read_text():
             # Una regola sola per IPv4 e IPv6. Al suo posto le due di prima, che si devono riconoscere ancora
             self.assertEqual([x.split("fw2vpns ", 1)[1].split(" comment")[0] for x in righe()[prima + 3:]], ["meta l4proto . @th,0,8 { 1 . 8, 58 . 128 } counter accept"])
             m = self.pagina(f"/regole/fw2vpns/{prima + 4}")
@@ -1564,75 +1564,64 @@ class Pagine(unittest.TestCase):
         self.assertNotIn("dos_", self.applica())
 
     def test_icmp(self):
-        p = self.pagina("/icmp")
-        conf = self.d / "etc/firewallo/firewallo.conf"
-        if "do_icmp" not in (self.d / "usr/sbin/firewallo-ctl").read_text():                 # Firewallo senza il comando icmp
-            self.assertIn("non sa ancora gestire il ping", p)
-            return
-        prima = conf.read_text()
+        """Nessuna pagina a parte: il ping si decide con le regole, e il modulo dice se su questo Firewallo contano."""
+        self.assertEqual(self.c.get("/icmp").status_code, 404)
+        vero, scritti = Firewall.esegui, []
 
-        def scelto(p, zona):
-            return re.search(rf'<select name="{zona}".*?<option value="(\w+)" selected', p, re.S)[1]
-        self.assertEqual([scelto(p, z) for z in ("wan2fw", "wan2lan", "dmz2lan", "lan2wan")], ["on", "rules", "rules", "on"])
-        self.assertNotIn('name="fw2wan"', p)                                                  # i ping del firewall non si cambiano
-        self.assertNotIn("Di serie:", p)
-        self.assertIn("Niente da cambiare", self.manda("/icmp", tipo="ping", wan2fw="on", fw2wan="off").get_data(as_text=True))
-        self.assertEqual(conf.read_text(), prima)
-        for no in ({"tipo": "boh"}, {"tipo": "ping", "wan2fw": "forse"}):
-            self.assertEqual(self.manda("/icmp", **no).status_code, 400)
-        self.assertEqual(self.c.get("/icmp?tipo=boh").status_code, 404)
-        # più valori insieme, un messaggio solo
-        p = self.manda("/icmp", tipo="ping", wan2fw="off", lan2dmz="off", wan2dmz="on", lan2wan="on").get_data(as_text=True)
-        self.assertEqual((p.count("Modifica scritta"), p.count("Di serie:"), "non sono ancora tutte attive" in p), (1, 3, True))
-        self.assertEqual(sorted(re.search(r'(?m)^ICMP_RULES="(.*)"', conf.read_text())[1].split()), ["lan2dmz:ping:off", "wan2dmz:ping:on", "wan2fw:ping:off"])
-        self.assertIn("ICMP_wan2fw_ping_off", self.applica())
-        p = self.pagina("/icmp")
-        self.assertNotIn("non sono ancora tutte attive", p)
-        self.assertEqual(scelto(p, "wan2fw"), "off")
-        self.assertIn("Ping e ICMP cambiati", self.pagina("/registro"))
-        # una pagina aperta prima non rimette quello che intanto è cambiato
-        self.manda("/icmp", **{"tipo": "ping", "wan2fw": "on", "prima-wan2fw": "on", "lan2dmz": "on", "prima-lan2dmz": "off"})
-        p = self.pagina("/icmp")
-        self.assertEqual((scelto(p, "wan2fw"), scelto(p, "lan2dmz")), ("off", "on"))
-        # la regola: avviso finché non conta, poi una sola per IPv4 e IPv6, riconosciuta anche caricata
-        regola = {"zona_da": "wan", "zona_a": "fw", "proto": "icmp", "azione": "accept", "nome": "chi pinga"}
+        def finto(nuovo, comando):
+            def esegui(fw, *c, **k):
+                if c[0] == "status":
+                    return {**{x: v for x, v in vero(fw, *c, **k).items() if x != "icmp_rules_first"}, **({"icmp_rules_first": True} if nuovo else {})}
+                if c[0] == "icmp":
+                    if not comando:
+                        raise ErroreFirewall("unknown command 'icmp'")
+                    return {"ok": True, "zones": []}
+                if c[0] == "add":
+                    scritti.append(" ".join(c))
+                    return {"ok": True, "n": 1, **({} if nuovo else {"note": "non conta"})}
+                return vero(fw, *c, **k)
+            return mock.patch.object(Firewall, "esegui", esegui)
+        regola = {"zona_da": "wan", "zona_a": "fw", "proto": "icmp", "azione": "drop"}
+        for comando in (True, False):                     # il comando icmp può restare o sparire: conta il campo di status
+            with finto(True, comando):
+                p = self.pagina("/regole/nuova?da=wan&a=fw&proto=icmp")
+                self.assertIn("Una regola scritta qui vale di più", p)
+                self.assertIn('value="redirect"', p)
+                self.assertNotIn("per ora non conta", self.manda("/regole/aggiungi", **regola).get_data(as_text=True))
+        with finto(False, True):
+            self.assertIn("decide sul ping prima delle regole", self.pagina("/regole/nuova?da=wan&a=fw&proto=icmp"))
+            self.assertIn("firewallo-ctl icmp set wan2fw ping rules", self.manda("/regole/aggiungi", **regola).get_data(as_text=True))
+        self.assertEqual(scritti, ["add wan2fw icmp ping drop"] * 3)
+
+    def test_icmp_prima_del_default(self):
+        """Con il Firewallo vero: la regola sul ping viene prima del ping aperto di serie."""
+        if "icmp_rules_first" not in (self.d / "usr/sbin/firewallo-ctl").read_text():
+            self.skipTest("Firewallo che decide sul ping prima delle regole")
+        regola = {"zona_da": "wan", "zona_a": "fw", "proto": "icmp", "azione": "drop", "nome": "niente ping"}
+        self.assertIn("Una regola scritta qui vale di più", self.pagina("/regole/nuova?da=wan&a=fw&proto=icmp"))
         p = self.manda("/regole/aggiungi", **regola).get_data(as_text=True)
-        self.assertIn("da WAN a Firewall «Ping» non è deciso dalle regole", p)
-        self.manda("/icmp", tipo="ping", wan2fw="rules")
-        self.assertNotIn("non è deciso dalle regole", self.manda("/regole/aggiungi", **{**regola, "nome": "altro ping"}).get_data(as_text=True))
+        self.assertIn("Modifica scritta", p)
+        self.assertNotIn("per ora non conta", p)
+        ingresso = re.search(r"(?s)chain INPUT \{.*?\n\t\}", self.applica())[0]
+        self.assertLess(ingresso.index("jump wan2fw"), ingresso.index("jump ping_good"))
+        vista = next(x for x in re.findall(r'(?s)<tr [^>]*id="r-wan2fw-\d+".*?</tr>', self.pagina("/regole")) if "niente ping" in x)
+        self.assertNotIn("Non attiva", vista)
+        n = re.search(r'id="r-wan2fw-(\d+)"', vista)[1]
+        m = self.pagina(f"/regole/wan2fw/{n}")
+        self.manda("/regole/wan2fw/togli", n=n, prima=html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1]))
+        self.assertIn("passano sempre, perché servono", self.manda("/regole/aggiungi", **{**regola, "zona_da": "fw", "zona_a": "wan"}).get_data(as_text=True))
         self.applica()
-        viste = [x for x in re.findall(r'(?s)<tr [^>]*id="r-wan2fw-\d+".*?</tr>', self.pagina("/regole")) if "chi pinga" in x or "altro ping" in x]
-        self.assertEqual(len(viste), 2)
-        for x in viste:
-            self.assertIn("v4+v6", x)
-            self.assertNotIn("Non attiva", x)
-        for nome in ("altro ping", "chi pinga"):
-            n = int(re.search(r'id="r-wan2fw-(\d+)"', next(x for x in re.findall(r'(?s)<tr [^>]*id="r-wan2fw-\d+".*?</tr>', self.pagina("/regole")) if nome in x))[1])
-            m = self.pagina(f"/regole/wan2fw/{n}")
-            self.assertRegex(m, r'<option value="icmp" selected>')
-            self.manda("/regole/wan2fw/togli", n=n, prima=html.unescape(re.search(r'name="prima" value="([^"]*)"', m)[1]))
-        # voci sbagliate nel file: un Firewallo che le dice le fa vedere
-        vero = Firewall.esegui
-        with mock.patch.object(Firewall, "esegui", lambda fw, *c, **k: {**vero(fw, *c, **k), **({"wrong": ["wan2fw:ping:<boh>"]} if c[0] == "icmp" else {})}):
-            self.assertIn("non valgono: wan2fw:ping:&lt;boh&gt;", self.pagina("/icmp"))
-        # di nuovo di serie: nel file non resta niente
-        self.manda("/icmp", tipo="ping", wan2fw="on", wan2dmz="rules")
-        self.manda("/icmp", tipo="redirect", wan2fw="off")
-        self.assertIn('ICMP_RULES="wan2fw:redirect:off"', conf.read_text())
-        self.manda("/icmp", tipo="redirect", wan2fw="rules")
-        self.assertIn('ICMP_RULES=""', conf.read_text())
-        self.assertNotIn("ICMP_", self.applica())
 
     def test_icmp_ogni_messaggio(self):
         """La regola scritta si rilegge nel modulo, e una volta caricata si riconosce."""
-        if "do_icmp" not in (self.d / "usr/sbin/firewallo-ctl").read_text():
+        if "icmp_rule " not in (self.d / "usr/sbin/firewallo-ctl").read_text():
             self.skipTest("Firewallo senza il comando icmp")
         base = {"zona_da": "fw", "zona_a": "dmz", "proto": "icmp", "azione": "accept"}
         for m in regole.MESSAGGI_REGOLA:
             for dove in ({}, {"a": "10.40.40.9"}, {"a": "2001:db8:40::9"}):
                 if m != "timestamp" or ":" not in dove.get("a", ""):
                     self.assertIn("Modifica scritta" if m != "other" or dove else "Regola IPv6 scritta", self.manda("/regole/aggiungi", **base, **dove, messaggio=m, nome="tipo " + m).get_data(as_text=True))
-        self.assertIn("firewallo-ctl icmp set fw2dmz redirect rules", self.manda("/regole/aggiungi", **base, messaggio="redirect", nome="tipo redirect").get_data(as_text=True))
+        self.manda("/regole/aggiungi", **base, messaggio="redirect", nome="tipo redirect")
         self.assertIn("esiste solo in IPv4", self.manda("/regole/aggiungi", **base, messaggio="timestamp", famiglia="6").get_data(as_text=True))
         self.assertEqual(self.manda("/regole/aggiungi", **base, messaggio="boh").status_code, 400)
         self.applica()
@@ -1648,7 +1637,7 @@ class Pagine(unittest.TestCase):
             self.manda("/regole/fw2dmz/togli", n=n, prima=html.unescape(re.search(r'name="prima" value="([^"]*)"', pm)[1]))
 
     def test_icmp_firewallo_di_prima(self):
-        """Senza il comando icmp la pagina lo dice e il ping resta in due regole."""
+        """Senza il comando icmp il ping resta in due regole."""
         vero, scritti = Firewall.esegui, []
 
         def finto(fw, *c, **k):
@@ -1657,9 +1646,9 @@ class Pagine(unittest.TestCase):
             if c[0] == "add":
                 scritti.append(" ".join(c))
                 return {"ok": True, "n": 1}
-            return vero(fw, *c, **k)
+            fatto = vero(fw, *c, **k)
+            return {x: v for x, v in fatto.items() if x != "icmp_rules_first"} if c[0] == "status" else fatto
         with mock.patch.object(Firewall, "esegui", finto):
-            self.assertIn("non sa ancora gestire il ping", self.pagina("/icmp"))
             self.assertIn("sono già permessi prima delle regole", self.pagina("/regole/nuova?da=wan&a=dmz&proto=icmp"))
             self.assertNotIn('value="redirect"', self.pagina("/regole/nuova?da=wan&a=dmz&proto=icmp"))
             self.assertIn("conosce solo il ping", self.manda("/regole/aggiungi", zona_da="wan", zona_a="dmz", proto="icmp", messaggio="any", azione="accept").get_data(as_text=True))

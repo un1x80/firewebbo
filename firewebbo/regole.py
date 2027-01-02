@@ -208,6 +208,8 @@ def da_scrivere(f, zona, icmp=False):
     if proto in ("icmp", "tutti") and (f["porta"] not in ("", "any") or f["sorgente"]):
         raise ErroreModulo(N("Le porte ci sono solo con TCP e UDP: toglile o cambia protocollo."))
     messaggio = f["messaggio"] if proto == "icmp" else ""
+    if messaggio == "ping" and zona.startswith("fw2") and f["azione"] != "accept":
+        raise ErroreModulo(N("I ping che partono dal firewall passano sempre, perché servono a controllare le linee internet: questa regola non li fermerebbe."))
     if messaggio and messaggio != "ping" and not icmp:
         raise ErroreModulo(N("Questo Firewallo nelle regole conosce solo il ping: per gli altri messaggi ICMP va aggiornato."))
     if messaggio == "timestamp":                       # in IPv6 non esiste
@@ -485,23 +487,9 @@ DOS = {"syn": ("SYN flood", N("Richieste di connessione TCP"), (50, 100), (500, 
        "ip": ("IP flood", N("Tutto il traffico insieme"), (10000, 20000), (100000, 200000))}
 
 
-# ---------- ping e ICMP ----------
-# Nome e spiegazione di ogni tipo di "firewallo-ctl icmp"
-MESSAGGI_ICMP = {
-    "ping": ("Ping", N("Chiede a una macchina se è accesa e raggiungibile.")),
-    "unreachable": (N("Destinazione non raggiungibile"), N("Avvisa che una macchina o una porta non risponde. Se lo blocchi, chi si collega aspetta invece di saperlo subito.")),
-    "time-exceeded": (N("Tempo scaduto"), N("Serve a traceroute. Se lo blocchi, il percorso non si vede più.")),
-    "parameter-problem": (N("Pacchetto sbagliato"), N("Avvisa che un pacchetto è scritto male. Di solito si lascia passare.")),
-    "redirect": (N("Cambio di strada"), N("Dice a una macchina di usare un altro router. Di solito non serve, e si può usare per deviare il traffico.")),
-    "timestamp": (N("Richiesta dell'ora"), N("Chiede l'ora a una macchina, solo in IPv4. Di solito non serve.")),
-    "other": (N("Tutti gli altri"), N("I tipi rari. Quelli indispensabili a IPv6 e alla dimensione dei pacchetti passano sempre e qui non ci sono."))}
-MESSAGGI_REGOLA = {**{k: v[0] for k, v in MESSAGGI_ICMP.items()}, "any": N("Tutti")}
-SCELTE_ICMP = {"on": N("Passa sempre"), "off": N("Bloccato sempre"), "rules": N("Decidono le regole")}
-
-
-def tabella_icmp(dati, tipo):
-    """Da "icmp": {(da, a): {"value", "default", "fixed"}} per un tipo di messaggio."""
-    return {separa(z["zone"]): z["types"][tipo] for z in dati["zones"] if tipo in z["types"]}
+# I tipi di "firewallo-ctl add <zona> icmp", come si leggono nelle regole
+MESSAGGI_REGOLA = {"ping": "Ping", "unreachable": N("Destinazione non raggiungibile"), "time-exceeded": N("Tempo scaduto"), "parameter-problem": N("Pacchetto sbagliato"),
+                   "redirect": N("Cambio di strada"), "timestamp": N("Richiesta dell'ora"), "other": N("Tutti gli altri"), "any": N("Tutti")}
 
 
 def limiti_dos(dati):
